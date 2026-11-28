@@ -8,6 +8,8 @@ Sources are primary: Apple, Microsoft, MDN, Chrome and Electron documentation, t
 
 macOS is built (`Wake/Features/Extensions`, macOS 15.4+): `WKWebExtension` runtime with tabs and windows, toolbar buttons with badges and popups, permission prompts, install from the Chrome Web Store, Edge Add-ons and Firefox Add-ons (an "Add to Wake" button in the store's own page, `shared/scripts/extension-stores.js`), import from Chrome, Arc, Dia, Brave, Edge, Vivaldi, Opera, Helium, Firefox, Zen and Waterfox profiles, `.crx` / `.xpi` / `.zip` / folder installs, automatic updates from the stores (SHA-256 checked; updates that ask for more access wait for a yes), keyboard `commands`, and context-menu items. Test fixture: `Scripts/extension-test`. Windows and Linux are as described below.
 
+Tested: `Scripts/extension-matrix/run.sh` installs 28 popular extensions the way Wake does and checks each in a real web view; results and what Wake's compatibility layer (`ExtensionCompat`) adds are in [EXTENSION_MATRIX.md](EXTENSION_MATRIX.md).
+
 Also built: per-site access ("When you click it" / "On this site" / "On all sites", in the extensions menu), and columns showing an extension's own page are restored after relaunch (they wait for the extension to load).
 
 WebKit behaviour found in testing (macOS 27), each called out in the code:

@@ -72,6 +72,7 @@ final class ExtensionLibrary: NSObject {
     private override init() {
         let configuration = WKWebExtensionController.Configuration(identifier: Self.controllerID)
         configuration.defaultWebsiteDataStore = .default()
+        configuration.webViewConfiguration.applicationNameForUserAgent = ExtensionCompat.userAgentSuffix
         controller = WKWebExtensionController(configuration: configuration)
         super.init()
         controller.delegate = self
@@ -97,7 +98,7 @@ final class ExtensionLibrary: NSObject {
             for record in records {
                 let url = ExtensionPackage.packageURL(for: record)
                 do {
-                    let webExtension = try await WKWebExtension(resourceBaseURL: url)
+                    let webExtension = try await WKWebExtension(resourceBaseURL: ExtensionCompat.prepared(url))
                     let item = InstalledExtension(record: record, webExtension: webExtension)
                     items.append(item)
                     if record.isEnabled { load(item) }
@@ -325,7 +326,7 @@ final class ExtensionLibrary: NSObject {
                 }
                 defer { if case .file = source {} else { try? FileManager.default.removeItem(at: file) } }
                 record.packageName = try ExtensionPackage.stage(file, id: id)
-                let webExtension = try await WKWebExtension(resourceBaseURL: ExtensionPackage.packageURL(for: record))
+                let webExtension = try await WKWebExtension(resourceBaseURL: ExtensionCompat.prepared(ExtensionPackage.packageURL(for: record)))
                 if let existing = duplicate(of: webExtension, from: record.source) {
                     try? FileManager.default.removeItem(at: ExtensionPackage.folder(for: id))
                     present(.alreadyInstalled(existing.name))
@@ -401,7 +402,7 @@ final class ExtensionLibrary: NSObject {
                 var record = ExtensionRecord(id: id, packageName: try ExtensionPackage.stage(candidate.package, id: id))
                 record.source = .imported(browser: candidate.browser, store: candidate.store, id: candidate.storeID)
                 record.isEnabled = candidate.isEnabled
-                let webExtension = try await WKWebExtension(resourceBaseURL: ExtensionPackage.packageURL(for: record))
+                let webExtension = try await WKWebExtension(resourceBaseURL: ExtensionCompat.prepared(ExtensionPackage.packageURL(for: record)))
                 let item = InstalledExtension(record: record, webExtension: webExtension)
                 // A whole browser's worth would crowd the toolbar: the first few with a
                 // button are pinned, the rest wait in the extensions menu.
@@ -500,7 +501,7 @@ final class ExtensionLibrary: NSObject {
         let incoming = folder.appendingPathComponent("incoming-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: incoming) }
         let name = try ExtensionPackage.stage(file, into: incoming)
-        let candidate = try await WKWebExtension(resourceBaseURL: incoming.appendingPathComponent(name))
+        let candidate = try await WKWebExtension(resourceBaseURL: ExtensionCompat.prepared(incoming.appendingPathComponent(name)))
         let before = Set(ExtensionPermissionSummary(item.webExtension).lines.map(\.text))
         let after = Set(ExtensionPermissionSummary(candidate).lines.map(\.text))
         if !approved, !after.isSubset(of: before) {
@@ -519,7 +520,7 @@ final class ExtensionLibrary: NSObject {
         try manager.moveItem(at: incoming.appendingPathComponent(name), to: folder.appendingPathComponent(name))
         item.record.packageName = name
         item.record.pendingUpdateVersion = nil
-        item.webExtension = try await WKWebExtension(resourceBaseURL: ExtensionPackage.packageURL(for: item.record))
+        item.webExtension = try await WKWebExtension(resourceBaseURL: ExtensionCompat.prepared(ExtensionPackage.packageURL(for: item.record)))
         if wasLoaded { load(item) }
         item.actionVersion += 1
         save()
