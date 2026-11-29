@@ -44,6 +44,7 @@ enum AccentChoice: String, CaseIterable, Identifiable {
     }
 }
 
+/// Named stops on the glass opacity slider. The six looks pick one of these.
 enum GlassStrength: String, CaseIterable, Identifiable {
     case subtle, balanced, clear
 
@@ -51,32 +52,107 @@ enum GlassStrength: String, CaseIterable, Identifiable {
 
     var label: String { rawValue.capitalized }
 
-    /// Material behind the whole window (pre-Liquid Glass and Liquid Glass alike;
-    /// AppKit has no "window glass" API, so the window itself stays a visual effect view).
+    /// Where this preset sits on the opacity slider (0 = clearest, 1 = most opaque).
+    var opacity: Double {
+        switch self {
+        case .subtle: 0.7
+        case .balanced: 0.4
+        case .clear: 0.1
+        }
+    }
+
+    /// The preset at `opacity`, or nil when the slider sits between presets.
+    static func matching(_ opacity: Double) -> GlassStrength? {
+        allCases.first { abs($0.opacity - opacity) < 0.005 }
+    }
+}
+
+/// What the glass opacity slider means for each kind of surface. The preset stops
+/// reproduce the old three-step Glass setting exactly; values between them blend.
+struct GlassLevel: Equatable {
+    /// 0 = clearest, 1 = most opaque.
+    var opacity: Double
+
+    /// Material behind the whole window. AppKit has no "window glass" API, so the
+    /// window itself stays a visual effect view on every macOS.
     var windowMaterial: NSVisualEffectView.Material {
-        switch self {
-        case .subtle: .underWindowBackground
-        case .balanced: .sidebar
-        case .clear: .fullScreenUI
+        switch opacity {
+        case 0.55...: .underWindowBackground
+        case 0.25...: .sidebar
+        default: .fullScreenUI
         }
     }
 
-    /// Opacity of the window-background tint laid over the blur.
+    /// Opacity of the window-background tint laid over the window blur.
     var windowTint: Double {
-        switch self {
-        case .subtle: 0.4
-        case .balanced: 0.1
-        case .clear: 0.0
+        Self.interpolate(opacity, [(0.1, 0), (0.4, 0.1), (0.7, 0.4), (1, 0.85)])
+    }
+
+    /// Material for frosted islands (and for every island before macOS 26).
+    var frostedMaterial: Material {
+        switch opacity {
+        case 0.55...: .regularMaterial
+        case 0.25...: .thinMaterial
+        default: .ultraThinMaterial
         }
     }
 
-    /// Material for capsules when Liquid Glass (macOS 26) is unavailable.
-    var fallbackMaterial: Material {
-        switch self {
-        case .subtle: .regularMaterial
-        case .balanced: .thinMaterial
-        case .clear: .ultraThinMaterial
+    /// Extra window-colour tint over frosted islands, so the top of the slider
+    /// reaches nearly opaque.
+    var frostedTint: Double {
+        Self.interpolate(opacity, [(0.7, 0), (1, 0.75)])
+    }
+
+    /// Liquid Glass uses the `.clear` variant below this.
+    var usesClearLiquidGlass: Bool { opacity < 0.25 }
+
+    /// Window-colour tint on `.regular` Liquid Glass.
+    var liquidGlassTint: Double {
+        Self.interpolate(opacity, [(0.4, 0), (0.7, 0.45), (1, 0.9)])
+    }
+
+    /// Piecewise-linear through `points` (sorted by x), flat beyond the ends.
+    private static func interpolate(_ x: Double, _ points: [(Double, Double)]) -> Double {
+        guard let first = points.first, let last = points.last else { return 0 }
+        if x <= first.0 { return first.1 }
+        if x >= last.0 { return last.1 }
+        for (a, b) in zip(points, points.dropFirst()) where x <= b.0 {
+            return a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0)
         }
+        return last.1
+    }
+}
+
+/// What the floating islands (toolbar, palette, panels) are made of.
+enum IslandStyle: String, CaseIterable, Identifiable {
+    /// macOS 26 Liquid Glass: refracts what's behind and reacts to the pointer.
+    case liquidGlass
+    /// A plain blur with a hairline rim, as Wake looks before macOS 26.
+    case frosted
+    /// Opaque, no blur.
+    case solid
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .liquidGlass: "Liquid Glass"
+        case .frosted: "Frosted"
+        case .solid: "Solid"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .liquidGlass: "Refracts what's behind it and reacts to the pointer."
+        case .frosted: "A plain blur, without Liquid Glass."
+        case .solid: "No transparency: easiest to read, lightest on the GPU."
+        }
+    }
+
+    /// Liquid Glass needs macOS 26; before that the choice falls back to Frosted.
+    static var available: [IslandStyle] {
+        if #available(macOS 26.0, *) { allCases } else { [.frosted, .solid] }
     }
 }
 

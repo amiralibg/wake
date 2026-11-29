@@ -6,6 +6,10 @@ import WebKit
 /// so it can be checked or screenshotted without driving the keyboard or mouse.
 ///
 /// - `extensions`: Settings ▸ Extensions
+/// - `appearance`: Settings ▸ Appearance
+/// - `look:<setting>=<value>`: change one appearance setting live (`islands=solid`,
+///   `opacity=0.8`, `transparency=0.6`, `backdrop=solid`, `theme=light`, `preset=midnight`)
+/// - `palette`, `deck`, `find`, `close`: open ⌘K, the Deck or find in page; close them all
 /// - `popup`: the first enabled extension's toolbar popup
 /// - `open:<url>`: a new column
 /// - `store:<chrome|edge|firefox>:<id>`: install from a store
@@ -55,6 +59,34 @@ enum DebugLaunch {
         switch what {
         case "extensions":
             browser.showSettings(.extensions)
+        case "appearance":
+            browser.showSettings(.appearance)
+        case "palette":
+            browser.showPalette()
+        case "deck":
+            browser.openDeck()
+        case "find":
+            browser.showFind()
+        case "close":
+            browser.hidePalette()
+            browser.hideSettings()
+            browser.hideFind()
+        case let value where value.hasPrefix("look:"):
+            let pair = value.dropFirst(5).split(separator: "=", maxSplits: 1).map(String.init)
+            guard pair.count == 2, let look = AppearanceSettings.debugCurrent else { return note("look: bad step \(value)") }
+            switch pair[0] {
+            case "islands": IslandStyle(rawValue: pair[1]).map { look.islandStyle = $0 }
+            case "opacity": Double(pair[1]).map { look.glassOpacity = $0 }
+            case "transparency": Double(pair[1]).map { look.windowTransparency = $0 }
+            case "backdrop": BackdropStyle(rawValue: pair[1]).map { look.backdrop = $0 }
+            case "theme": ThemePreference(rawValue: pair[1]).map { look.theme = $0 }
+            case "preset": ThemePreset(rawValue: pair[1]).map { look.apply($0) }
+            default: note("look: unknown setting \(pair[0])")
+            }
+            note("look \(pair[0])=\(pair[1]): islands=\(look.islandStyle.rawValue) opacity=\(look.glassOpacity) transparency=\(look.windowTransparency) preset=\(look.preset?.rawValue ?? "custom")")
+        case let value where value.hasPrefix("shot:"):
+            // Marks a moment for an outside script to screenshot.
+            note("shot \(value.dropFirst(5))")
         case "menu":
             browser.showsExtensionsMenu = true
         case let value where value.hasPrefix("wait:"):

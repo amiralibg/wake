@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// The translucent glass the whole window is made of: a behind-window blur plus
-/// a tint whose strength comes from the Glass setting.
+/// a tint whose strength comes from the Glass setting, faded by Window transparency
+/// so the desktop shows through.
 struct WindowBackdrop: View {
     @Environment(AppearanceSettings.self) private var appearance
 
@@ -26,8 +27,10 @@ struct WindowBackdrop: View {
                 }
             }
         }
+        .opacity(1 - appearance.windowTransparency)
         .ignoresSafeArea()
-        .animation(.smooth, value: appearance.glass)
+        .animation(.smooth, value: appearance.glassOpacity)
+        .animation(.smooth, value: appearance.windowTransparency)
         .animation(.smooth, value: appearance.backdrop)
         .animation(.smooth, value: appearance.accent)
     }

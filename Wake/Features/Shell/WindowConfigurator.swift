@@ -82,6 +82,17 @@ struct WindowConfigurator: NSViewRepresentable {
                 button.postsFrameChangedNotifications = true
                 tokens.append(observe(NSView.frameDidChangeNotification, object: button))
             }
+            // A theme change resizes the titlebar container back to AppKit's height
+            // without moving the buttons inside it, so watch the container too.
+            if let container = window.standardWindowButton(.closeButton)?.superview?.superview {
+                container.postsFrameChangedNotifications = true
+                tokens.append(observe(NSView.frameDidChangeNotification, object: container))
+            }
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            setNeedsTrafficLightLayout()
         }
 
         private func observe(_ name: Notification.Name, object: AnyObject) -> NSObjectProtocol {

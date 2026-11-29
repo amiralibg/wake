@@ -22,7 +22,9 @@ struct AppearancePreview: View {
         .animation(.deck, value: appearance.cornerRadius)
         .animation(.deck, value: appearance.pageWidth)
         .animation(.deck, value: appearance.theme)
-        .animation(.smooth, value: appearance.glass)
+        .animation(.smooth, value: appearance.glassOpacity)
+        .animation(.smooth, value: appearance.islandStyle)
+        .animation(.smooth, value: appearance.windowTransparency)
         .accessibilityElement()
         .accessibilityLabel("Preview of the current appearance")
     }
@@ -73,6 +75,7 @@ private struct MiniWindow: View {
                 Rectangle().fill(.ultraThinMaterial)
                 Color(nsColor: .windowBackgroundColor).opacity(glassTint)
             }
+            .opacity(1 - appearance.windowTransparency)
         }
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10, style: .continuous))
         .overlay {
@@ -98,11 +101,11 @@ private struct MiniWindow: View {
             }
             .padding(.horizontal, 6)
             .frame(height: 12)
-            .background(.primary.opacity(0.12), in: Capsule())
+            .background(island)
             Spacer(minLength: 4)
-            Capsule().fill(.primary.opacity(0.12)).frame(width: 90, height: 12)
+            island.frame(width: 90, height: 12)
             Spacer(minLength: 4)
-            Capsule().fill(.primary.opacity(0.12)).frame(width: 40, height: 12)
+            island.frame(width: 40, height: 12)
         }
     }
 
@@ -144,11 +147,23 @@ private struct MiniWindow: View {
             .padding(.bottom, 10)
     }
 
+    /// The preview's material is lighter than the real window's, so its tint runs
+    /// a little stronger to read the same.
     private var glassTint: Double {
-        switch appearance.glass {
-        case .subtle: 0.7
-        case .balanced: 0.4
-        case .clear: 0.08
+        min(1, appearance.glassOpacity * 1.1)
+    }
+
+    /// A toolbar island in the chosen style: glassy fills follow the opacity slider.
+    @ViewBuilder private var island: some View {
+        switch appearance.effectiveIslandStyle {
+        case .solid:
+            Capsule()
+                .fill(Color(nsColor: .windowBackgroundColor))
+                .overlay(Capsule().stroke(.primary.opacity(0.15), lineWidth: 0.5))
+        case .liquidGlass, .frosted:
+            Capsule()
+                .fill(.primary.opacity(0.06 + appearance.glassOpacity * 0.14))
+                .overlay(Capsule().stroke(.white.opacity(appearance.effectiveIslandStyle == .liquidGlass ? 0.35 : 0.2), lineWidth: 0.5))
         }
     }
 }

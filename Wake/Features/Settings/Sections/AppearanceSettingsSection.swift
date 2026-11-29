@@ -32,13 +32,37 @@ struct AppearanceSettingsSection: View {
                     }
                 }
                 SettingsDivider()
+                SettingsRow("islandStyle", detail: appearance.effectiveIslandStyle.detail) {
+                    SettingsSegmented(selection: $appearance.islandStyle, options: IslandStyle.available, value: { $0 }, label: \.label)
+                }
+                SettingsDivider()
                 SettingsRow("glass") {
-                    SettingsSegmented(selection: $appearance.glass, options: GlassStrength.allCases, value: { $0 }, label: \.label)
-                        .disabled(appearance.backdrop == .solid)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            glassPresets
+                            glassSlider
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            glassPresets
+                            glassSlider
+                        }
+                    }
+                    // Nothing left to tint when both the window and the islands are solid.
+                    .disabled(appearance.backdrop == .solid && appearance.effectiveIslandStyle == .solid)
                 }
                 SettingsDivider()
                 SettingsRow("backdrop", detail: appearance.backdrop == .solid ? "No blur behind the window: lightest on the GPU and battery." : nil) {
                     SettingsSegmented(selection: $appearance.backdrop, options: BackdropStyle.allCases, value: { $0 }, label: \.label)
+                }
+                SettingsDivider()
+                SettingsRow("windowTransparency", detail: appearance.windowTransparency > 0 ? "The desktop shows through behind the pages. Pages stay opaque." : nil) {
+                    HStack(spacing: 8) {
+                        Slider(value: $appearance.windowTransparency, in: 0...AppearanceSettings.maxWindowTransparency, step: 0.05)
+                            .controlSize(.small)
+                            .frame(width: 130)
+                            .accessibilityLabel("Window transparency")
+                        percent(appearance.windowTransparency)
+                    }
                 }
                 SettingsDivider()
                 SettingsRow("motion") {
@@ -83,6 +107,36 @@ private extension AppearanceSettingsSection {
     var gapPresets: some View {
         @Bindable var appearance = appearance
         return SettingsSegmented(selection: $appearance.gap, options: GapPreset.allCases, value: \.rawValue, label: \.label)
+    }
+
+    /// Subtle, Balanced and Clear are stops on the slider; between them none is selected.
+    var glassPresets: some View {
+        @Bindable var appearance = appearance
+        return SettingsSegmented(
+            selection: Binding(
+                get: { GlassStrength.matching(appearance.glassOpacity) },
+                set: { if let preset = $0 { appearance.glassOpacity = preset.opacity } }
+            ),
+            options: GlassStrength.allCases, value: { Optional($0) }, label: \.label
+        )
+    }
+
+    var glassSlider: some View {
+        @Bindable var appearance = appearance
+        return HStack(spacing: 8) {
+            Slider(value: $appearance.glassOpacity, in: 0...1, step: 0.05)
+                .controlSize(.small)
+                .frame(width: 90)
+                .accessibilityLabel("Glass opacity")
+            percent(appearance.glassOpacity)
+        }
+    }
+
+    func percent(_ value: Double) -> some View {
+        Text("\(Int((value * 100).rounded()))%")
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .frame(width: 40, alignment: .trailing)
     }
 
     var gapSlider: some View {
