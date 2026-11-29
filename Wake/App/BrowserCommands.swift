@@ -34,6 +34,8 @@ struct BrowserCommands: Commands {
         CommandGroup(after: .newItem) {
             item(.newColumn)
             item(.newThread)
+            item(.resolveThread, "Resolve Thread…")
+            item(.deleteThread, "Delete Thread…")
             item(.openLocation, "Open Location…")
             item(.openFile, "Open File…")
             item(.reopenColumn)
@@ -64,6 +66,7 @@ struct BrowserCommands: Commands {
 
         CommandGroup(after: .toolbar) {
             item(.zen, browser?.isZen == true ? "Leave Zen" : "Enter Zen")
+            item(.editTheme, "Edit Theme…")
             Divider()
             item(.zoomIn, "Zoom In")
             item(.zoomOut, "Zoom Out")

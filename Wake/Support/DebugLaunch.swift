@@ -9,6 +9,7 @@ import WebKit
 /// - `appearance`: Settings ▸ Appearance
 /// - `look:<setting>=<value>`: change one appearance setting live (`islands=solid`,
 ///   `opacity=0.8`, `transparency=0.6`, `backdrop=solid`, `theme=light`, `preset=midnight`)
+/// - `theme`: the theme editor
 /// - `palette`, `deck`, `find`, `close`: open ⌘K, the Deck or find in page; close them all
 /// - `popup`: the first enabled extension's toolbar popup
 /// - `open:<url>`: a new column
@@ -25,6 +26,15 @@ import WebKit
 /// - `probe`: log whether the test fixture's content script ran in the focused page
 @MainActor
 enum DebugLaunch {
+    /// When the last timed step started, for `elapsed(_:)`.
+    static var debugMark: Date?
+
+    /// Logs how long since the last timed step began.
+    static func elapsed(_ what: String) {
+        guard let mark = debugMark else { return }
+        note("\(what) after \(Int(Date().timeIntervalSince(mark) * 1000)) ms")
+    }
+
     /// Logs a line, also appended to `<container>/tmp/wake-debug.log`, which scripts read
     /// (the unified log hides NSLog lines from `log show` on some systems).
     static func note(_ line: String) {
@@ -58,9 +68,20 @@ enum DebugLaunch {
     private static func handle(_ what: String, _ browser: BrowserModel) async {
         switch what {
         case "extensions":
+            debugMark = .now
             browser.showSettings(.extensions)
+        case let value where value.hasPrefix("settings:"):
+            // settings:<section>, timed like `extensions`.
+            if let section = SettingsSection.allCases.first(where: { "\($0)" == value.dropFirst(9) }) {
+                debugMark = .now
+                browser.showSettings(section)
+            }
         case "appearance":
             browser.showSettings(.appearance)
+        case "theme":
+            browser.showThemeEditor()
+        case "practice":
+            LearnGuide.shared.restart()
         case "palette":
             browser.showPalette()
         case "deck":
@@ -152,6 +173,14 @@ enum DebugLaunch {
             }
         case "reload":
             browser.webPage?.reload()
+        case let value where value.hasPrefix("pagejs:"):
+            // pagejs:<async JS body returning a value>, run in the focused page's own world.
+            do {
+                let result = try await browser.webPage?.webView.callAsyncJavaScript(String(value.dropFirst(7)), contentWorld: .page)
+                note("pagejs: \(result.map { "\($0)" } ?? "nil")")
+            } catch {
+                note("pagejs threw: \(error)")
+            }
         case "probe":
             let state = try? await browser.webPage?.webView.evaluateJavaScript("document.documentElement.dataset.wakeTestExtension || 'absent'")
             note("probe \(browser.webPage?.url?.absoluteString ?? "-") content script \(state.map { "\($0)" } ?? "?")")

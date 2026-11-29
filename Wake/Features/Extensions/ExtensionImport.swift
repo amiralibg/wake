@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import Observation
+import WebKit
 
 /// An extension installed in another browser on this Mac, which Wake can copy.
 struct ImportableExtension: Identifiable, Hashable, Sendable {
@@ -164,5 +166,59 @@ enum ExtensionImporter {
     private static func readJSON(_ url: URL) -> [String: Any]? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+}
+
+/// What `ExtensionImporter.scan()` last found, plus the icons drawn for it, so
+/// Settings ▸ Extensions opens complete instead of filling in as the scan finishes.
+/// The scan runs off the main thread when Wake starts and again each time the
+/// section opens; the list only changes when the result does.
+@available(macOS 15.4, *)
+@MainActor
+@Observable
+final class ExtensionImportCache {
+    static let shared = ExtensionImportCache()
+
+    private(set) var candidates: [ImportableExtension] = []
+    @ObservationIgnored private var isScanning = false
+    @ObservationIgnored private var icons: [String: NSImage] = [:]
+    @ObservationIgnored private var appIcons: [String: NSImage] = [:]
+
+    private init() {}
+
+    /// Scans again in the background; a scan already running is enough.
+    func refresh() {
+        guard !isScanning else { return }
+        isScanning = true
+        Task {
+            let found = await Task.detached(priority: .utility) { ExtensionImporter.scan() }.value
+            isScanning = false
+            if found != candidates { candidates = found }
+        }
+    }
+
+    /// An icon already drawn for this candidate, if any.
+    func cachedIcon(for candidate: ImportableExtension) -> NSImage? { icons[candidate.id] }
+
+    /// Chromium's icon from its folder, Firefox's from inside the `.xpi`.
+    func icon(for candidate: ImportableExtension, side: CGFloat) async -> NSImage? {
+        if let cached = icons[candidate.id] { return cached }
+        var image: NSImage?
+        if let file = candidate.iconFile {
+            image = await Task.detached(priority: .utility) { NSImage(contentsOf: file) }.value
+        } else if let webExtension = try? await WKWebExtension(resourceBaseURL: candidate.package) {
+            image = webExtension.icon(for: CGSize(width: side, height: side))
+        }
+        icons[candidate.id] = image
+        return image
+    }
+
+    func appIcon(for bundleID: String) -> NSImage {
+        if let cached = appIcons[bundleID] { return cached }
+        let image = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+            .map { NSWorkspace.shared.icon(forFile: $0.path) }
+            ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil) ?? NSImage()
+        appIcons[bundleID] = image
+        return image
     }
 }

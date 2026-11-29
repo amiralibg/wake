@@ -58,6 +58,9 @@ extension SettingsEntry {
         SettingsEntry(id: "welcomeTour", section: .general, label: "Welcome tour",
                       detail: "The trail, your look, search and shortcuts, one screen each.",
                       keywords: ["onboarding", "intro", "tutorial", "help", "start"]),
+        SettingsEntry(id: "learnWake", section: .general, label: "Learn Wake guide",
+                      detail: "Short hands-on lessons in a practice thread.",
+                      keywords: ["tutorial", "guide", "help", "lessons", "how to"]),
 
         // Shortcuts
         SettingsEntry(id: "columnMode", section: .shortcuts, group: "Keyboard", label: "Column mode with ⌃W",

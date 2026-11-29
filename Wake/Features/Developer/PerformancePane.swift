@@ -135,7 +135,7 @@ private struct MetricTile: View {
 private struct FPSMeter: View {
     let samples: [Double]
     @Environment(AppearanceSettings.self) private var appearance
-    private var tint: Color { appearance.accent.color }
+    private var tint: Color { appearance.accentColor }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -200,7 +200,7 @@ private struct WeightChart: View {
             } else {
                 Chart(Array(rows), id: \.type) { row in
                     BarMark(x: .value("Size", row.decoded), y: .value("Type", row.type))
-                        .foregroundStyle(appearance.accent.color.gradient)
+                        .foregroundStyle(appearance.accentColor.gradient)
                         .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4))
                         .annotation(position: .trailing, spacing: 4) {
                             Text("\(bytes(row.decoded)) · \(row.count)")

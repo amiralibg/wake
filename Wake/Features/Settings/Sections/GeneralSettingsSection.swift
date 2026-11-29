@@ -56,6 +56,13 @@ struct GeneralSettingsSection: View {
                         withAnimation(.easeInOut(duration: 0.45)) { onboardingCompleted = false }
                     }
                 }
+                SettingsDivider()
+                SettingsRow("learnWake", detail: "Short hands-on lessons in a practice thread.") {
+                    Button("Start Guide") {
+                        browser.hideSettings()
+                        LearnGuide.shared.restart()
+                    }
+                }
             }
             SettingsGroup {
                 SettingsRow(label: "Keyboard shortcuts", detail: "See and change every shortcut, and turn on column mode (⌃W).") {

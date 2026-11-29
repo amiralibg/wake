@@ -63,7 +63,7 @@ private struct PopOutHeader: View {
         .padding(.trailing, 6)
         // The header is the panel's handle: the web view below takes its own clicks,
         // and a borderless panel's SwiftUI content never moves it by itself.
-        .background(WindowDragArea(zoomsOnDoubleClick: false))
+        .background(WindowDragArea(zoomsOnDoubleClick: false, showsWindowMenu: false))
         .help(popOut.pick.url.absoluteString)
     }
 }

@@ -262,6 +262,7 @@ final class TrailModel {
                 self?.navigate(page, to: url)
             } else {
                 self?.open(url, after: page, focus: !background)
+                LearnGuide.shared.complete(.secondColumn)
             }
         }
         page.onOpenPopup = { [weak self, weak page] configuration in

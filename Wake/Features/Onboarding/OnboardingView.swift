@@ -25,7 +25,7 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            OnboardingBackdrop(accent: appearance.accent.color, progress: step.progress, dropID: step.rawValue)
+            OnboardingBackdrop(accent: appearance.accentColor, progress: step.progress, dropID: step.rawValue)
                 .animation(.easeInOut(duration: 1.2), value: step)
             VStack(spacing: 0) {
                 topBar
@@ -48,7 +48,7 @@ struct OnboardingView: View {
         .environment(\.colorScheme, .dark)
         .environment(\.isWindowVisible, isWindowVisible)
         .background(WindowVisibilityReader(isVisible: $isWindowVisible))
-        .tint(appearance.accent.color)
+        .tint(appearance.accentColor)
         .focusable()
         .focusEffectDisabled()
         .focused($isFocused)
@@ -115,7 +115,7 @@ struct OnboardingView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 22)
                     .frame(minWidth: 80, minHeight: 44)
-                    .background(appearance.accent.color, in: Capsule())
+                    .background(appearance.accentColor, in: Capsule())
                     .contentShape(Capsule())
             }
             .buttonStyle(PressableStyle())
@@ -277,7 +277,7 @@ private struct PageWake: View {
             ZStack {
                 ForEach((0..<5).reversed(), id: \.self) { index in
                     let depth = Double(index)
-                    MiniPage(accent: appearance.accent.color, isLead: index == 0)
+                    MiniPage(accent: appearance.accentColor, isLead: index == 0)
                         .frame(width: 150, height: 196)
                         .scaleEffect(1 - depth * 0.08)
                         .opacity(isShown ? 1 - depth * 0.19 : 0)
@@ -359,7 +359,7 @@ private struct TrailDemo: View {
         PhaseAnimator([0, 1, 2, 3], trigger: reduceMotion) { count in
             HStack(spacing: 10) {
                 ForEach(0..<3) { index in
-                    MiniPage(accent: appearance.accent.color, isLead: index == max(0, count - 1))
+                    MiniPage(accent: appearance.accentColor, isLead: index == max(0, count - 1))
                         .frame(width: 120, height: 158)
                         .opacity(index < max(1, count) ? 1 : 0)
                         .offset(x: index < max(1, count) ? 0 : 50)
@@ -412,14 +412,14 @@ private struct LookStep: View {
                 HStack(spacing: 14) {
                     ForEach(AccentChoice.allCases) { accent in
                         Button {
-                            withAnimation(.chrome) { appearance.accent = accent }
+                            withAnimation(.chrome) { appearance.choose(accent) }
                         } label: {
                             Circle()
                                 .fill(accent.color)
                                 .frame(width: 26, height: 26)
                                 .padding(4)
                                 .overlay {
-                                    if appearance.accent == accent {
+                                    if appearance.isCurrent(accent) {
                                         Circle().stroke(.white, lineWidth: 2)
                                     }
                                 }
@@ -428,7 +428,7 @@ private struct LookStep: View {
                         }
                         .buttonStyle(PressableStyle())
                         .accessibilityLabel(accent.label)
-                        .accessibilityAddTraits(appearance.accent == accent ? .isSelected : [])
+                        .accessibilityAddTraits(appearance.isCurrent(accent) ? .isSelected : [])
                     }
                 }
             }
@@ -618,7 +618,7 @@ private struct ReadyStep: View {
             .frame(height: 220)
             VStack(spacing: 14) {
                 RevealText(text: "You’re all set.", size: 64, weight: .bold, delay: 0.2)
-                Text("\(browsing.searchName) for search, \(appearance.theme == .auto ? "matching your Mac" : appearance.theme.label.lowercased() + " mode"), and a trail that remembers where you've been.\(importedNote) Press ↩ to start.")
+                Text("\(browsing.searchName) for search, \(appearance.theme == .auto ? "matching your Mac" : appearance.theme.label.lowercased() + " mode"), and a trail that remembers where you've been.\(importedNote) A short practice thread opens next. Press ↩ to start.")
                     .font(.system(size: 15))
                     .foregroundStyle(.white.opacity(0.62))
                     .multilineTextAlignment(.center)

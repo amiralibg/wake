@@ -38,8 +38,8 @@ Wake is a native browser with no Electron and no bundled browser engine: it uses
 - **Ad and tracker blocking.** On by default: EasyList and EasyPrivacy run inside WebKit, so blocked requests never load. Go ▸ Allow Ads on This Site for a site that breaks, or turn it off in Settings ▸ Privacy.
 - **Your keys.** Settings ▸ Shortcuts (⌘/) changes any shortcut, warns about clashes with other commands and extensions, and finds a command by pressing its keys. ⌘K runs any command or opens any setting by name (start with `>` for commands only). ⌘F finds in the page.
 - **Search your way.** DuckDuckGo by default; Google, Brave, Bing, Ecosia, Startpage, Kagi, Perplexity, Yahoo or any URL with `%s`.
-- **Welcome tour.** A first-launch tour over live water (a shader with a paper boat and its wake: Metal on the Mac, WebGL elsewhere) that sets your look and search engine. Settings ▸ General shows it again.
-- **Zen, glass and settings.** Chrome floats as Liquid Glass islands on macOS 26 (frosted glass on Windows and Linux) and appears only when you need it. On the Mac you can switch the islands to frosted or solid, set how see-through the glass is, and let the desktop show through the window.
+- **Welcome tour.** A first-launch tour over live water (a shader with a paper boat and its wake: Metal on the Mac, WebGL elsewhere) that sets your look and search engine. On the Mac it continues into a practice thread: three lesson pages that tick off as you try columns, the Deck, Moments and threads. Settings ▸ General shows both again.
+- **Zen, glass and settings.** Chrome floats as Liquid Glass islands on macOS 26 (frosted glass on Windows and Linux) and appears only when you need it. On the Mac you can switch the islands to frosted or solid, set how see-through the glass is, and let the desktop show through the window. The theme editor (right-click the window, or ⌘K ▸ Edit Theme) edits every part on a live picture of your window and suggests themes from your wallpaper, the page you're on or a photo.
 
 Shortcuts above are the Mac's. On Windows and Linux, ⌘ is Ctrl, and ⌥⌘ shortcuts are Ctrl+Shift (⌥⌘I is Ctrl+Shift+I).
 

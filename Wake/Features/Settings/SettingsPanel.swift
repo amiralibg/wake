@@ -18,6 +18,9 @@ struct SettingsPanel: View {
                             .font(.system(size: 20, weight: .bold))
                         content
                     }
+                    #if DEBUG
+                    .onAppear { DebugLaunch.elapsed("\(browser.settingsSection) appeared") }
+                    #endif
                     .padding(.horizontal, 24)
                     .padding(.vertical, 18)
                     .frame(maxWidth: .infinity, alignment: .leading)
