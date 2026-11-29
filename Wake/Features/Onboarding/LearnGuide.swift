@@ -105,7 +105,7 @@ final class LearnGuide {
 
     func complete(_ lesson: Lesson) {
         guard isActive, !done.contains(lesson) else { return }
-        withAnimation(.snappy) { done.insert(lesson) }
+        withAnimation(.snappy) { _ = done.insert(lesson) }
     }
 
     func skip(_ lesson: Lesson) { complete(lesson) }
