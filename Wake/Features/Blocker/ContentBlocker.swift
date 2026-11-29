@@ -12,6 +12,8 @@ import WebKit
 ///
 /// Limitation: WebKit doesn't report which requests a rule list blocked, so Wake
 /// can't show a per-page count.
+///
+/// On by default since 0.5.0.
 @MainActor
 @Observable
 final class ContentBlocker {
@@ -24,7 +26,9 @@ final class ContentBlocker {
         case failed(String)
     }
 
-    var isEnabled: Bool = UserDefaults.standard.bool(forKey: "blocker.enabled") {
+    /// On unless turned off: lighter pages out of the box. A site that breaks gets
+    /// Go ▸ Allow Ads on This Site.
+    var isEnabled: Bool = UserDefaults.standard.object(forKey: "blocker.enabled") as? Bool ?? true {
         didSet {
             guard isEnabled != oldValue else { return }
             UserDefaults.standard.set(isEnabled, forKey: "blocker.enabled")
