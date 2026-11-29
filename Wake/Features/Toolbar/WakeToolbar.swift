@@ -21,10 +21,12 @@ struct WakeToolbar: View {
             }
             AddressCapsule(
                 page: browser.webPage,
-                onActivate: { browser.showPalette(target: .currentColumn) },
+                // A lesson page stays put: what you open goes in the next column.
+                onActivate: { browser.showPalette(target: LearnPages.isLearnPage(browser.page?.url) ? .newColumn : .currentColumn) },
                 onSwitchEnvironment: browser.switchEnvironment(to:)
             )
             .modifier(IslandShadow(isOn: isFloating))
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Spotlight.space)) }) { browser.addressFrame = $0 }
             HStack(spacing: 8) {
                 if let page = browser.webPage, page.isDeveloperMode {
                     DevIsland(page: page, compact: width < Self.compactDevIslandWidth)

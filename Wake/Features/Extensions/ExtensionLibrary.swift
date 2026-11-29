@@ -9,7 +9,15 @@ import WebKit
 final class InstalledExtension: Identifiable {
     var record: ExtensionRecord
     /// Replaced when the extension updates.
-    var webExtension: WKWebExtension
+    var webExtension: WKWebExtension {
+        didSet {
+            icons.removeAll()
+            cachedAccess = nil
+        }
+    }
+    /// Drawn icons by size, so Settings and the toolbar don't redraw them on every pass.
+    @ObservationIgnored private var icons: [CGFloat: NSImage] = [:]
+    @ObservationIgnored private var cachedAccess: [ExtensionPermissionSummary.Line]?
     /// Set while the extension is enabled and loaded into the controller.
     var context: WKWebExtensionContext?
     /// Bumped when the extension changes its toolbar action (icon, badge, title).
@@ -29,7 +37,18 @@ final class InstalledExtension: Identifiable {
     var isLoaded: Bool { context?.isLoaded == true }
 
     func icon(_ side: CGFloat) -> NSImage? {
-        webExtension.icon(for: CGSize(width: side, height: side))
+        if let cached = icons[side] { return cached }
+        let image = webExtension.icon(for: CGSize(width: side, height: side))
+        icons[side] = image
+        return image
+    }
+
+    /// What it can do, in plain words (worked out once per version).
+    var accessLines: [ExtensionPermissionSummary.Line] {
+        if let cachedAccess { return cachedAccess }
+        let lines = ExtensionPermissionSummary(webExtension).lines
+        cachedAccess = lines
+        return lines
     }
 
     /// Manifest V2's `browser_action` / `page_action` or V3's `action`.

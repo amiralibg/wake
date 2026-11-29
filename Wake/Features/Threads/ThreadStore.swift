@@ -122,6 +122,15 @@ final class ThreadStore {
         try? context.save()
     }
 
+    /// Resolves a saved thread that isn't loaded anywhere.
+    func resolve(threadID: UUID, outcome: String) {
+        guard let record = record(for: threadID) else { return }
+        record.isResolved = true
+        record.outcome = outcome
+        record.resolvedAt = .now
+        try? context.save()
+    }
+
     /// Marks a thread as just used (reviving it from below the waterline).
     func touch(threadID: UUID) {
         record(for: threadID)?.lastActiveAt = .now

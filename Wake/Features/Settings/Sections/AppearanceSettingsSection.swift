@@ -2,11 +2,22 @@ import SwiftUI
 
 struct AppearanceSettingsSection: View {
     @Environment(AppearanceSettings.self) private var appearance
+    @Environment(BrowserModel.self) private var browser
 
     var body: some View {
         @Bindable var appearance = appearance
         VStack(alignment: .leading, spacing: 16) {
             AppearancePreview()
+                .overlay(alignment: .bottomTrailing) {
+                    Button {
+                        browser.showThemeEditor()
+                    } label: {
+                        Label("Open Theme Editor", systemImage: "paintpalette")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(12)
+                    .help("Edit the theme on the live window: catch colours from your wallpaper, move the sun, drag the waterline")
+                }
 
             ThemePresetPicker()
                 .settingsAnchor("themePreset")
@@ -25,8 +36,8 @@ struct AppearanceSettingsSection: View {
                 SettingsRow("accent") {
                     HStack(spacing: 10) {
                         ForEach(AccentChoice.allCases) { accent in
-                            AccentDot(accent: accent, isSelected: appearance.accent == accent) {
-                                appearance.accent = accent
+                            AccentDot(accent: accent, isSelected: appearance.isCurrent(accent)) {
+                                appearance.choose(accent)
                             }
                         }
                     }

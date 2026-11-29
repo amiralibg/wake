@@ -480,7 +480,7 @@ extension BrowserPage: WKNavigationDelegate {
         preferences.allowsContentJavaScript = !isJavaScriptDisabled
         guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return (.allow, preferences) }
         if action.navigationType == .linkActivated, !mayOpen(url) { return (.cancel, preferences) }
-        if ["http", "https", "about", "blob", "data", "file", "webkit-extension"].contains(scheme) {
+        if ["http", "https", "about", "blob", "data", "file", "webkit-extension", LearnPages.scheme].contains(scheme) {
             if interceptsAsColumn(action, url: url) { return (.cancel, preferences) }
             // Before the document loads, so developer hooks are in place from its start.
             if action.targetFrame?.isMainFrame != false { updateDeveloperMode(for: url) }

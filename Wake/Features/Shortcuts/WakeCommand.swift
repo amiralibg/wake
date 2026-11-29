@@ -13,19 +13,19 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case cycleColumns, cycleColumnsBackwards, lastColumn
     case moveColumnLeft, moveColumnRight, widerColumn, narrowerColumn, defaultColumnWidth
     // Threads and windows
-    case commandPalette, newThread, closeWindow
+    case commandPalette, newThread, resolveThread, deleteThread, closeWindow
     // Page
     case back, forward, reload, reloadWithoutCache, stopLoading
     case zoomIn, zoomOut, actualSize, copyAddress, popOut, findInPage, findNext, findPrevious
     // View
-    case zen
+    case zen, editTheme
     // Moments and history
     case saveMoment, moments, history, searches
     // Developer
     case developerMode, devTools, webInspector, inspectElement, console, pageSource
     case network, storage, performance, emptyCaches, inspectComponents, responsivePreview
     // Apps and data
-    case pinApp, importData, addExtension, allowAdsOnSite, styleSite
+    case pinApp, importData, addExtension, allowAdsOnSite, styleSite, learnWake
 
     var id: String { rawValue }
 
@@ -61,16 +61,16 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var category: Category {
         switch self {
-        case .settings, .showShortcuts, .extensions, .checkForUpdates, .pinApp, .importData, .addExtension: .wake
+        case .settings, .showShortcuts, .extensions, .checkForUpdates, .pinApp, .importData, .addExtension, .learnWake: .wake
         case .allowAdsOnSite, .styleSite: .page
         case .newColumn, .openLocation, .openFile, .closeColumn, .reopenColumn, .duplicateColumn,
              .previousColumn, .nextColumn, .columnLeft, .columnRight, .showAllColumns,
              .cycleColumns, .cycleColumnsBackwards, .lastColumn, .moveColumnLeft, .moveColumnRight,
              .widerColumn, .narrowerColumn, .defaultColumnWidth: .columns
-        case .commandPalette, .newThread, .closeWindow: .threads
+        case .commandPalette, .newThread, .resolveThread, .deleteThread, .closeWindow: .threads
         case .back, .forward, .reload, .reloadWithoutCache, .stopLoading, .zoomIn, .zoomOut,
              .actualSize, .copyAddress, .popOut, .findInPage, .findNext, .findPrevious: .page
-        case .zen: .view
+        case .zen, .editTheme: .view
         case .saveMoment, .moments, .history, .searches: .moments
         case .developerMode, .devTools, .webInspector, .inspectElement, .console, .pageSource,
              .network, .storage, .performance, .emptyCaches, .inspectComponents, .responsivePreview: .developer
@@ -104,6 +104,8 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .defaultColumnWidth: "Default Column Width"
         case .commandPalette: "Command Palette and Deck"
         case .newThread: "New Thread"
+        case .resolveThread: "Resolve Thread"
+        case .deleteThread: "Delete Thread"
         case .closeWindow: "Close Window"
         case .back: "Back"
         case .forward: "Forward"
@@ -119,6 +121,7 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .findNext: "Find Next"
         case .findPrevious: "Find Previous"
         case .zen: "Zen"
+        case .editTheme: "Edit Theme"
         case .saveMoment: "Save Moment"
         case .moments: "Show Moments"
         case .history: "Show History"
@@ -140,6 +143,7 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .addExtension: "Add Extension"
         case .allowAdsOnSite: "Allow Ads on This Site"
         case .styleSite: "Style This Site"
+        case .learnWake: "Learn Wake"
         }
     }
 
@@ -165,6 +169,8 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .reopenColumn: ["undo close", "restore tab"]
         case .commandPalette: ["search", "deck", "switcher", "omnibox"]
         case .newThread: ["workspace", "space", "new window"]
+        case .resolveThread: ["done", "finish", "archive", "close thread", "complete"]
+        case .deleteThread: ["remove thread", "close thread", "discard", "trash"]
         case .back: ["history back", "previous page"]
         case .forward: ["next page"]
         case .reload: ["refresh"]
@@ -173,11 +179,13 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .copyAddress: ["url", "link"]
         case .findInPage: ["search page", "search text"]
         case .zen: ["focus", "hide toolbar", "distraction free"]
+        case .editTheme: ["appearance", "colors", "colours", "wallpaper", "accent", "dark mode", "light mode", "look"]
         case .saveMoment: ["bookmark"]
         case .moments: ["bookmarks", "library"]
         case .devTools, .webInspector, .inspectElement: ["inspector", "developer tools", "debug"]
         case .pinApp: ["web app", "capsule"]
         case .importData: ["chrome", "firefox", "safari", "arc", "migrate"]
+        case .learnWake: ["tutorial", "guide", "help", "how to", "onboarding", "tour"]
         case .styleSite: ["css", "custom style", "boost", "font", "reading width", "theme site"]
         case .allowAdsOnSite: ["ad blocker", "content blocker", "trackers", "disable blocking", "whitelist", "allowlist"]
         default: []
@@ -239,7 +247,7 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .inspectComponents: KeyCombo("c", [.command, .option])
         case .responsivePreview: KeyCombo("p", [.command, .option])
         case .pinApp: KeyCombo("p", [.command, .shift])
-        case .extensions, .checkForUpdates, .network, .storage, .performance, .importData, .addExtension, .allowAdsOnSite, .styleSite: nil
+        case .learnWake, .editTheme, .resolveThread, .deleteThread, .extensions, .checkForUpdates, .network, .storage, .performance, .importData, .addExtension, .allowAdsOnSite, .styleSite: nil
         }
     }
 
@@ -264,6 +272,7 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .previousColumn, .nextColumn, .columnLeft, .columnRight, .cycleColumns, .cycleColumnsBackwards,
              .lastColumn, .moveColumnLeft, .moveColumnRight, .showAllColumns:
             (browser?.trail.columns.count ?? 0) > 1
+        case .resolveThread, .deleteThread: browser.map { $0.thread.pageCount > 0 || $0.thread.customTitle != nil } ?? false
         default: true
         }
     }
@@ -294,6 +303,9 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .defaultColumnWidth: if let page = browser?.page { browser?.trail.resetWidth(of: page) }
         case .commandPalette: browser?.togglePalette()
         case .newThread: browser?.newThread()
+        case .editTheme: browser?.toggleThemeEditor()
+        case .resolveThread: browser?.openThreadSwitcher(resolving: true)
+        case .deleteThread: browser?.confirmDeleteCurrentThread()
         case .closeWindow:
             if let panel = NSApp.keyWindow as? PopOutPanel {
                 panel.popOut.onClose()
@@ -334,6 +346,7 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .importData: browser?.isImportingBrowserData = true
         case .addExtension: Extensions.chooseAndInstall()
         case .styleSite: browser?.editSiteStyle()
+        case .learnWake: LearnGuide.shared.restart()
         case .allowAdsOnSite:
             guard let page = browser?.webPage else { return }
             ContentBlocker.shared.toggleAllowed(page.url)

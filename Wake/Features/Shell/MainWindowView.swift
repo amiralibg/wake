@@ -10,6 +10,8 @@ struct MainWindowView: View {
     var body: some View {
         ZStack(alignment: .top) {
             WindowBackdrop()
+                .contentShape(.rect)
+                .windowContextMenu()
             VStack(spacing: 0) {
                 if !browser.isZen {
                     WakeToolbar()
@@ -38,18 +40,31 @@ struct MainWindowView: View {
             SaveMomentIsland()
             FindIsland()
             SavePasswordIsland()
+            if onboardingCompleted {
+                LearnGuideIsland()
+            }
             MomentsLibrary()
             PaletteOverlay()
             SettingsOverlay()
+            ThemeEditorOverlay()
+            if onboardingCompleted {
+                Spotlight()
+            }
             if !onboardingCompleted {
                 OnboardingView {
                     withAnimation(.easeInOut(duration: 0.45)) { onboardingCompleted = true }
-                    if browser.trail.columns.isEmpty { browser.showPalette() }
+                    if LearnGuide.shared.isActive, LearnGuide.shared.current != nil {
+                        LearnGuide.shared.isCollapsed = true
+                        browser.startPracticeThread()
+                    } else if browser.trail.columns.isEmpty {
+                        browser.showPalette()
+                    }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 1.03)))
                 .zIndex(10)
             }
         }
+        .coordinateSpace(.named(Spotlight.space))
         .ignoresSafeArea()
         .background(WindowConfigurator(
             trafficLightsHidden: browser.isZen && !browser.isChromeRevealed && !browser.isMomentsOpen && onboardingCompleted,
@@ -86,7 +101,7 @@ struct MainWindowView: View {
         .environment(browser)
         .environment(\.isZen, browser.isZen)
         .focusedSceneValue(\.browser, browser)
-        .tint(appearance.accent.color)
+        .tint(appearance.accentColor)
         .navigationTitle(browser.page?.displayTitle ?? browser.thread.title)
         .animation(.trail, value: browser.isZen)
         .onAppear { if browser.trail.columns.isEmpty, onboardingCompleted { browser.showPalette() } }

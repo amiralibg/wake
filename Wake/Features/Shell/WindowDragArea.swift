@@ -6,14 +6,22 @@ import SwiftUI
 /// have no size to zoom to, turn the double-click off.
 struct WindowDragArea: NSViewRepresentable {
     var zoomsOnDoubleClick = true
+    /// Right-click shows the window menu (new column, theme, Zen…). Off for pop-outs.
+    var showsWindowMenu = true
 
     func makeNSView(context: Context) -> DragView { DragView() }
     func updateNSView(_ view: DragView, context: Context) {
         view.zoomsOnDoubleClick = zoomsOnDoubleClick
+        view.showsWindowMenu = showsWindowMenu
     }
 
     final class DragView: NSView {
         var zoomsOnDoubleClick = true
+        var showsWindowMenu = true
+
+        @MainActor override func menu(for event: NSEvent) -> NSMenu? {
+            showsWindowMenu ? CommandMenuItem.windowMenu() : nil
+        }
 
         override var mouseDownCanMoveWindow: Bool { true }
 

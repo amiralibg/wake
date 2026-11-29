@@ -18,6 +18,8 @@ final class BrowserModel {
     @ObservationIgnored private var capsuleConcealTask: Task<Void, Never>?
     private(set) var isPaletteOpen = false
     private(set) var isSettingsOpen = false
+    /// The theme editor floats over the live window, so changes show as you make them.
+    private(set) var isThemeEditorOpen = false
     var settingsSection: SettingsSection = .appearance
     /// What's typed in Settings' search field. Esc clears it before closing Settings.
     var settingsQuery = ""
@@ -63,6 +65,12 @@ final class BrowserModel {
     var isColumnModeActive = false
     /// The list of every column in the thread, from the toolbar's +N or ⇧⌘A.
     var isColumnListOpen = false
+    /// The thread switcher under the thread island; `threadSwitcherResolves` opens it
+    /// straight on the "what did you find out?" form.
+    var isThreadSwitcherOpen = false
+    /// Where the address capsule sits in the window, for the first-run spotlight.
+    var addressFrame: CGRect = .zero
+    var threadSwitcherResolves = false
     @ObservationIgnored var columnModeTimeout: Task<Void, Never>?
 
     @ObservationIgnored private let store = ThreadStore.shared
@@ -215,6 +223,8 @@ final class BrowserModel {
             finishSavingMoment()
         } else if isMomentsOpen {
             hideMoments()
+        } else if isThemeEditorOpen {
+            hideThemeEditor()
         } else if isSettingsOpen {
             hideSettings()
         } else if isPaletteOpen || isDeckOpen {
@@ -372,6 +382,19 @@ final class BrowserModel {
         switchToThread(id: item.threadID)
     }
 
+    /// From a Deck card's menu: open the card's thread with the resolve form showing.
+    func resolveDeckItem(_ item: DeckItem) {
+        isDeckPeeking = false
+        hidePalette()
+        switchToThread(id: item.threadID)
+        guard item.threadID == thread.id else { return }
+        // Let the palette's closing animation finish before the popover anchors.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            openThreadSwitcher(resolving: true)
+        }
+    }
+
     /// Dragging a sunk card up: it's warm again.
     func revive(threadID: UUID) {
         store.touch(threadID: threadID)
@@ -435,9 +458,29 @@ final class BrowserModel {
         isPaletteOpen = false
         isDeckOpen = false
         apps.dismiss()
+        isThemeEditorOpen = false
+        // Look for other browsers' extensions now, so the Extensions section opens whole.
+        if #available(macOS 15.4, *) { ExtensionImportCache.shared.refresh() }
         if let section { settingsSection = section }
         settingsFocus = entry
         isSettingsOpen = true
+    }
+
+    func showThemeEditor() {
+        isSettingsOpen = false
+        isPaletteOpen = false
+        isDeckOpen = false
+        isMomentsOpen = false
+        isThemeEditorOpen = true
+    }
+
+    func hideThemeEditor() {
+        isThemeEditorOpen = false
+        refocusPage()
+    }
+
+    func toggleThemeEditor() {
+        isThemeEditorOpen ? hideThemeEditor() : showThemeEditor()
     }
 
     func hideSettings() {
@@ -458,6 +501,8 @@ final class BrowserModel {
             finishSavingMoment()
         } else if isMomentsOpen {
             hideMoments()
+        } else if isThemeEditorOpen {
+            hideThemeEditor()
         } else if isSettingsOpen {
             if settingsQuery.isEmpty { hideSettings() } else { settingsQuery = "" }
         } else if isPaletteOpen || isDeckOpen {
@@ -479,7 +524,7 @@ final class BrowserModel {
     }
 
     var hasOverlay: Bool {
-        isSettingsOpen || isPaletteOpen || isDeckOpen || apps.active != nil || isMomentsOpen || savedMoment != nil || find.isOpen
+        isSettingsOpen || isThemeEditorOpen || isPaletteOpen || isDeckOpen || apps.active != nil || isMomentsOpen || savedMoment != nil || find.isOpen
             || hasPasswordPrompt
             || webPage?.isPickingPopOut == true
     }
@@ -651,9 +696,35 @@ final class BrowserModel {
     }
 
     func newThread() {
+        LearnGuide.shared.complete(.newThread)
         switchTo(BrowserThread())
         showPalette()
     }
+
+    /// "Getting started with Wake": a thread of three lesson pages that tick off as
+    /// you try things. Goes back to it if it's still open somewhere.
+    func startPracticeThread() {
+        let guide = LearnGuide.shared
+        if let id = guide.practiceThreadID, store.record(for: id)?.isResolved == false || backgroundThreads.contains(where: { $0.id == id }) {
+            if id != thread.id { switchToThread(id: id) }
+            return
+        }
+        hidePalette()
+        let practice = BrowserThread()
+        practice.customTitle = "Getting started with Wake"
+        switchTo(practice)
+        guide.practiceThreadID = practice.id
+        var previous: BrowserPage?
+        for page in LearnPages.pages {
+            previous = trail.open(LearnPages.url(page.number), after: previous, focus: false)
+        }
+        trail.focus(0)
+        store.scheduleSave(practice)
+        threadListVersion += 1
+    }
+
+    /// The practice thread is on screen in this window.
+    var isOnPracticeThread: Bool { LearnGuide.shared.practiceThreadID == thread.id }
 
     /// Switches to a saved thread. If another window already shows it, that window
     /// comes forward instead, so one thread is never live twice.
@@ -681,6 +752,7 @@ final class BrowserModel {
     /// Records a one-line outcome, closes the thread's pages and moves on to the
     /// next thread. Resolved threads show up in Moments.
     func resolveThread(outcome: String) {
+        LearnGuide.shared.complete(.resolveThread)
         store.resolve(thread, outcome: outcome.trimmingCharacters(in: .whitespaces))
         let resolved = thread
         let next = backgroundThreads.first
@@ -697,8 +769,55 @@ final class BrowserModel {
         switchToThread(id: id)
     }
 
+    func openThreadSwitcher(resolving: Bool = false) {
+        threadSwitcherResolves = resolving
+        isThreadSwitcherOpen = true
+    }
+
+    /// Resolves a thread you aren't looking at: it leaves the Deck and lands in Moments.
+    func resolveThread(id: UUID, outcome: String) {
+        guard id != thread.id else { return resolveThread(outcome: outcome) }
+        LearnGuide.shared.complete(.resolveThread)
+        let outcome = outcome.trimmingCharacters(in: .whitespaces)
+        if let live = backgroundThreads.first(where: { $0.id == id }) {
+            backgroundThreads.removeAll { $0 === live }
+            discardTasks.removeValue(forKey: id)?.cancel()
+            store.resolve(live, outcome: outcome)
+            unload(live)
+        } else {
+            guard store.owner(of: id) == nil else { return }
+            store.resolve(threadID: id, outcome: outcome)
+        }
+        threadListVersion += 1
+    }
+
+    /// Asks first: a deleted thread doesn't go to Moments and can't be brought back.
+    func confirmDeleteCurrentThread() {
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(thread.title)”?"
+        alert.informativeText = "This can't be undone."
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        deleteCurrentThread()
+    }
+
+    /// Deletes the thread on screen and moves on to the next one, like resolving does.
+    func deleteCurrentThread() {
+        let doomed = thread
+        let next = backgroundThreads.first
+            ?? store.unresolvedThreads().first { $0.id != doomed.id && store.owner(of: $0.id) == nil }.map(BrowserThread.init(record:))
+            ?? BrowserThread()
+        switchTo(next, saveCurrent: false, keepAlive: false)
+        store.delete(threadID: doomed.id)
+        thumbnails.remove(doomed.id)
+        threadListVersion += 1
+        if trail.columns.isEmpty { showPalette() }
+    }
+
     func deleteThread(id: UUID) {
-        guard id != thread.id else { return }
+        guard id != thread.id else { return deleteCurrentThread() }
         // A thread you've switched away from is still loaded (and claimed) here: let
         // it go first, or the delete silently did nothing.
         if let live = backgroundThreads.first(where: { $0.id == id }) {

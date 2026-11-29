@@ -166,6 +166,8 @@ private struct ColumnEdgeHandle: View {
                 }
         )
         .onTapGesture(count: 2, perform: onReset)
+        // The gap between pages is the window: right-click there gives the window menu.
+        .windowContextMenu()
         .help("Drag to resize this column · double-click to reset")
         .accessibilityLabel(edge == .leading ? "Column left edge" : "Column right edge")
     }

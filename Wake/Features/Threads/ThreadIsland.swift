@@ -3,7 +3,6 @@ import SwiftUI
 /// One glass island: the thread (opens the switcher) and its trail of columns.
 struct ThreadIsland: View {
     @Environment(BrowserModel.self) private var browser
-    @State private var isShowingSwitcher = false
 
     var body: some View {
         @Bindable var browser = browser
@@ -31,7 +30,7 @@ struct ThreadIsland: View {
     /// `threadTitleWidth` nil: the thread button is just its icon.
     private func island(threadTitleWidth: CGFloat?, showsColumnTitle: Bool, showsColumns: Bool = true) -> some View {
         HStack(spacing: 4) {
-            Button { isShowingSwitcher.toggle() } label: {
+            Button { browser.isThreadSwitcherOpen.toggle() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "square.stack")
                         .font(.system(size: 12, weight: .medium))
@@ -54,8 +53,8 @@ struct ThreadIsland: View {
             }
             .buttonStyle(.plain)
             .help(threadTitleWidth == nil ? "Threads · \(browser.thread.title)" : "Threads")
-            .popover(isPresented: $isShowingSwitcher, arrowEdge: .bottom) {
-                ThreadSwitcher(isPresented: $isShowingSwitcher)
+            .popover(isPresented: Bindable(browser).isThreadSwitcherOpen, arrowEdge: .bottom) {
+                ThreadSwitcher(isPresented: Bindable(browser).isThreadSwitcherOpen)
                     .environment(browser)
             }
 

@@ -51,6 +51,7 @@ struct AddressCapsule: View {
 
     private var label: String {
         guard let page, page.url != nil else { return "Search or enter address" }
+        if LearnPages.isLearnPage(page.url) { return "Getting started with Wake" }
         return page.host
     }
 }

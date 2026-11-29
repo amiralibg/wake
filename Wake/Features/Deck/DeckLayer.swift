@@ -106,6 +106,19 @@ struct DeckLayer: View {
                 }
             }
             .onTapGesture { browser.selectDeckItem(item) }
+            .contextMenu {
+                Button("Open") { browser.selectDeckItem(item) }
+                Button("Resolve Thread…") { browser.resolveDeckItem(item) }
+                Divider()
+                Button("Delete Thread", role: .destructive) {
+                    if item.threadID == browser.thread.id {
+                        browser.hidePalette()
+                        browser.confirmDeleteCurrentThread()
+                    } else {
+                        withAnimation(.snappy) { browser.deleteThread(id: item.threadID) }
+                    }
+                }
+            }
             .gesture(reviveGesture(for: item))
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(item.title), \(item.footnote)")

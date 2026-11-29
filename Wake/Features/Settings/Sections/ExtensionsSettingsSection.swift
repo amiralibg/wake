@@ -22,7 +22,7 @@ struct ExtensionsSettingsSection: View {
 private struct ExtensionsSettingsContent: View {
     @Environment(BrowserModel.self) private var browser
     @State private var isDropTargeted = false
-    @State private var importable: [ImportableExtension] = []
+    private let importable = ExtensionImportCache.shared
     @State private var importing: ImportChoice?
     private let library = ExtensionLibrary.shared
 
@@ -73,7 +73,8 @@ private struct ExtensionsSettingsContent: View {
                 if library.items.isEmpty {
                     EmptyExtensions(isTargeted: isDropTargeted)
                 } else {
-                    VStack(spacing: 8) {
+                    // Lazy: only the cards on screen are built when the section opens.
+                    LazyVStack(spacing: 8) {
                         ForEach(library.items) { ExtensionCard(item: $0) }
                     }
                 }
@@ -84,9 +85,7 @@ private struct ExtensionsSettingsContent: View {
             library.beginInstall(.file(file))
             return true
         } isTargeted: { isDropTargeted = $0 }
-        .task {
-            importable = await Task.detached(priority: .userInitiated) { ExtensionImporter.scan() }.value
-        }
+        .task { importable.refresh() }
         .sheet(item: $importing) { choice in
             ExtensionImportSheet(choice: choice, installed: installedKeys)
         }
@@ -103,7 +102,7 @@ private struct ExtensionsSettingsContent: View {
     private var browsersWithExtensions: [(name: String, candidates: [ImportableExtension])] {
         var order: [String] = []
         var groups: [String: [ImportableExtension]] = [:]
-        for candidate in importable {
+        for candidate in importable.candidates {
             if groups[candidate.browser] == nil { order.append(candidate.browser) }
             groups[candidate.browser, default: []].append(candidate)
         }
@@ -261,11 +260,7 @@ private struct BrowserImportRow: View {
     }
 
     private var appIcon: NSImage {
-        let bundleID = candidates.first?.bundleID ?? ""
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            return NSWorkspace.shared.icon(forFile: url.path)
-        }
-        return NSImage(systemSymbolName: "globe", accessibilityDescription: nil) ?? NSImage()
+        ExtensionImportCache.shared.appIcon(for: candidates.first?.bundleID ?? "")
     }
 }
 
@@ -409,14 +404,16 @@ private struct ImportIcon: View {
     var side: CGFloat = 26
     @State private var image: NSImage?
 
+    init(candidate: ImportableExtension, side: CGFloat = 26) {
+        self.candidate = candidate
+        self.side = side
+        _image = State(initialValue: ExtensionImportCache.shared.cachedIcon(for: candidate))
+    }
+
     var body: some View {
         ExtensionGlyph(image: image, side: side)
             .task(id: candidate.id) {
-                if let icon = candidate.icon {
-                    image = icon
-                } else if let webExtension = try? await WKWebExtension(resourceBaseURL: candidate.package) {
-                    image = webExtension.icon(for: CGSize(width: side * 2, height: side * 2))
-                }
+                image = await ExtensionImportCache.shared.icon(for: candidate, side: side * 2)
             }
     }
 }
@@ -459,7 +456,7 @@ private struct ExtensionCard: View {
     private let library = ExtensionLibrary.shared
 
     var body: some View {
-        let access = ExtensionPermissionSummary(item.webExtension).lines
+        let access = item.accessLines
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
                 ExtensionGlyph(image: item.icon(64), side: 36)
