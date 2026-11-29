@@ -11,9 +11,15 @@ enum SharedScript: String, CaseIterable {
     case pageState = "page-state"
     case scrollSync = "scroll-sync"
     case live
+    case extensionStores = "extension-stores"
     case momentCapture = "moment-capture"
     case momentRestore = "moment-restore"
     case visibleText = "visible-text"
+    case findCount = "find-count"
+    case passwords
+    case siteStyles = "site-styles"
+    case extensionCompat = "extension-compat"
+    case extensionCompatContent = "extension-compat-content"
     case favicon
     case popOutPicker = "popout-picker"
     case popOutIsolate = "popout-isolate"

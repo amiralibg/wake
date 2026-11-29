@@ -53,12 +53,19 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsInWebContent: true
           NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            # Edge Add-ons serves extension packages only over plain HTTP (its HTTPS
+            # certificate doesn't match). Wake checks each package against the SHA-256
+            # Edge gives over HTTPS before installing it (ExtensionStore.download).
+            delivery.mp.microsoft.com:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
     entitlements:
       path: Wake/Resources/Wake.entitlements
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
-        com.apple.security.files.user-selected.read-only: true
+        com.apple.security.files.user-selected.read-write: true
         com.apple.security.files.bookmarks.app-scope: true
         # Local files open as in other browsers: any path, with what sits next to it.
         # Read-only. macOS still asks once for Documents, Desktop and Downloads.
@@ -90,7 +97,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.wake.Wake
         # The release workflow overrides these from the git tag (v0.1.0 → 0.1.0).
-        MARKETING_VERSION: 0.4.1
+        MARKETING_VERSION: 0.5.0
         CURRENT_PROJECT_VERSION: 1
         # Verifies downloaded updates; the private half signs releases in CI.
         SPARKLE_PUBLIC_ED_KEY: Nz5xOodpSjqucdRur4bzcmCUPEaJGX4Zursfq/Q7xIg=

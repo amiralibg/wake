@@ -10,6 +10,8 @@ import SwiftUI
 final class BrowserModel {
     private(set) var thread: BrowserThread
     let palette = PaletteModel()
+    /// Find in page (⌘F).
+    let find = FindModel()
     let apps = PinnedAppsModel()
     /// In Zen, whether the app capsule has slid in from the left edge.
     var isCapsuleRevealed = false
@@ -17,6 +19,10 @@ final class BrowserModel {
     private(set) var isPaletteOpen = false
     private(set) var isSettingsOpen = false
     var settingsSection: SettingsSection = .appearance
+    /// What's typed in Settings' search field. Esc clears it before closing Settings.
+    var settingsQuery = ""
+    /// A setting to scroll to and outline, from search or ⌘K.
+    var settingsFocus: SettingsEntry.ID?
     var isZen: Bool = UserDefaults.standard.bool(forKey: "window.zen") {
         didSet {
             UserDefaults.standard.set(isZen, forKey: "window.zen")
@@ -45,8 +51,14 @@ final class BrowserModel {
     var momentsLayout: MomentsLayout = .grid
     /// The moment just saved, while its note island is up.
     var savedMoment: MomentRecord?
+    /// An extension install waiting for an answer, or why it couldn't go ahead.
+    var extensionPrompt: ExtensionInstallPrompt?
+    /// The toolbar's extensions menu is open (its button, or ⌘K ▸ Extensions).
+    var showsExtensionsMenu = false
     /// The "Import from Another Browser" sheet.
     var isImportingBrowserData = false
+    /// A site style being added or edited, in a sheet.
+    var siteStyleDraft: SiteStyle?
     /// After ⌃W, single keys move between columns (see `ColumnMode`).
     var isColumnModeActive = false
     /// The list of every column in the thread, from the toolbar's +N or ⇧⌘A.
@@ -71,6 +83,25 @@ final class BrowserModel {
     @ObservationIgnored private static var all: [WeakModel] = []
     private struct WeakModel { weak var value: BrowserModel? }
 
+    /// Every open browser window.
+    static var everyWindow: [BrowserModel] {
+        all.removeAll { $0.value == nil }
+        return all.compactMap(\.value)
+    }
+
+    /// Every live page in every window and loaded thread.
+    static var everyPage: [BrowserPage] {
+        all.compactMap(\.value).flatMap { model in
+            ([model.thread] + model.backgroundThreads).flatMap(\.trail.columns)
+        }
+    }
+
+    /// The browser that drives `window`.
+    static func model(for window: NSWindow?) -> BrowserModel? {
+        guard let window else { return nil }
+        return all.compactMap(\.value).first { $0.window === window }
+    }
+
     /// The browser in the key window (or main window, while a sheet or panel is key).
     static var active: BrowserModel? {
         all.removeAll { $0.value == nil }
@@ -92,6 +123,7 @@ final class BrowserModel {
         thread = resumable.map(BrowserThread.init(record:)) ?? BrowserThread()
         palette.recents = { [weak self] in self?.recents ?? [] }
         palette.openPages = { [weak self] in self?.openPages ?? [] }
+        palette.isAvailable = { [weak self] in $0.isAvailable(in: self) }
         activate(thread)
         apps.configurePage = { [weak self] page in
             // A pinned app is a place you return to; what you open from it joins the trail.
@@ -205,6 +237,7 @@ final class BrowserModel {
 
     /// Called when the window closes: stop claiming threads and save them.
     func windowWillClose() {
+        Extensions.windowClosed(self)
         for live in [thread] + backgroundThreads {
             store.save(live)
             store.release(live.id)
@@ -228,6 +261,22 @@ final class BrowserModel {
             isPaletteOpen = true
             if isZen { isChromeRevealed = false }
         }
+    }
+
+    /// ⌘T and +: the page set in Settings ▸ General, or the Deck's search.
+    func newColumn() {
+        if let url = BrowsingSettings.shared.newColumnURL {
+            hidePalette()
+            trail.open(url)
+        } else {
+            showPalette(target: .newColumn)
+        }
+    }
+
+    /// Style This Site: edits the focused page's site style, or starts one.
+    func editSiteStyle() {
+        guard let url = webPage?.url, let host = url.host() else { return }
+        siteStyleDraft = SiteStyles.shared.style(for: url) ?? SiteStyle(site: SiteStyles.normalize(host), css: "")
     }
 
     func hidePalette() {
@@ -264,6 +313,12 @@ final class BrowserModel {
         case .suggestion(let text):
             if SearchKeyStore.hasBraveAPIKey { palette.query = text } else { open(BrowsingSettings.shared.searchURL(for: text)) }
         case .searchOnWeb(let query): open(BrowsingSettings.shared.searchURL(for: query))
+        case .command(let command):
+            hidePalette()
+            command.perform(in: self)
+        case .setting(let entry):
+            if isSettingsOpen { settingsQuery = "" }
+            showSettings(entry.section, focusing: entry.id)
         }
     }
 
@@ -271,7 +326,7 @@ final class BrowserModel {
         let target = palette.target
         hidePalette()
         if target == .currentColumn, let page {
-            page.load(url)
+            trail.navigate(page, to: url)
         } else {
             trail.open(url)
         }
@@ -375,40 +430,57 @@ final class BrowserModel {
 
     // MARK: Settings
 
-    func showSettings(_ section: SettingsSection? = nil) {
+    func showSettings(_ section: SettingsSection? = nil, focusing entry: SettingsEntry.ID? = nil) {
         isMomentsOpen = false
         isPaletteOpen = false
         isDeckOpen = false
         apps.dismiss()
         if let section { settingsSection = section }
+        settingsFocus = entry
         isSettingsOpen = true
     }
 
     func hideSettings() {
         isSettingsOpen = false
+        settingsQuery = ""
+        ShortcutRecorder.shared.cancel()
         refocusPage()
     }
 
     /// Esc: close whichever overlay is up.
     func dismissOverlays() {
-        if let page = webPage, page.isPickingPopOut {
+        let recorder = ShortcutRecorder.shared
+        if recorder.isRecording || recorder.pending != nil {
+            recorder.cancel()
+        } else if let page = webPage, page.isPickingPopOut {
             page.setPickingPopOut(false)
         } else if savedMoment != nil {
             finishSavingMoment()
         } else if isMomentsOpen {
             hideMoments()
         } else if isSettingsOpen {
-            hideSettings()
+            if settingsQuery.isEmpty { hideSettings() } else { settingsQuery = "" }
         } else if isPaletteOpen || isDeckOpen {
             hidePalette()
         } else if apps.active != nil {
             withAnimation(.chrome) { apps.dismiss() }
             refocusPage()
+        } else if hasPasswordPrompt {
+            PasswordAutofill.shared.dismissPending()
+        } else if find.isOpen {
+            hideFind()
         }
     }
 
+    /// "Save password?" is showing in this window.
+    private var hasPasswordPrompt: Bool {
+        guard let window else { return false }
+        return PasswordAutofill.shared.pendingSave?.window === window
+    }
+
     var hasOverlay: Bool {
-        isSettingsOpen || isPaletteOpen || isDeckOpen || apps.active != nil || isMomentsOpen || savedMoment != nil
+        isSettingsOpen || isPaletteOpen || isDeckOpen || apps.active != nil || isMomentsOpen || savedMoment != nil || find.isOpen
+            || hasPasswordPrompt
             || webPage?.isPickingPopOut == true
     }
 
@@ -667,6 +739,7 @@ final class BrowserModel {
             thread = next
         }
         activate(next)
+        Extensions.windowChanged(self)
         threadListVersion += 1
     }
 
@@ -723,7 +796,10 @@ final class BrowserModel {
             // page apps do constantly). That's worth saving, but it isn't you using the
             // thread: counted as activity, it made a background thread look like the
             // one to resume at launch, and kept it hot in the Deck.
-            if thread === self.thread { thread.lastActiveAt = .now }
+            if thread === self.thread {
+                thread.lastActiveAt = .now
+                Extensions.windowChanged(self)
+            }
             self.store.scheduleSave(thread)
         }
         thread.restoreIfNeeded()
