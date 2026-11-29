@@ -216,6 +216,8 @@ private struct ShortcutRow: View {
     @State private var store = ShortcutStore.shared
     @State private var recorder = ShortcutRecorder.shared
 
+    @State private var isHovering = false
+
     private var isRecording: Bool { recorder.target == .command(command) }
 
     var body: some View {
@@ -233,7 +235,8 @@ private struct ShortcutRow: View {
                         withAnimation(.snappy) { store.reset(command) }
                     }
                 }
-                if store.combo(for: command) != nil, !isRecording {
+                // On hover only, so the list stays calm; ⌫ while recording does the same.
+                if store.combo(for: command) != nil, !isRecording, isHovering {
                     iconButton("minus.circle", help: "Remove shortcut") {
                         withAnimation(.snappy) { store.set(nil, for: command) }
                     }
@@ -250,6 +253,8 @@ private struct ShortcutRow: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .frame(minHeight: 38)
+        .contentShape(.rect)
+        .onHover { isHovering = $0 }
         .settingsAnchor("shortcut.\(command.rawValue)")
         .animation(.snappy, value: isRecording)
         .animation(.snappy, value: recorder.refusal)

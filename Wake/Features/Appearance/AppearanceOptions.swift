@@ -176,7 +176,8 @@ enum CardStyle: String, CaseIterable, Identifiable {
 /// A complete look in one choice. Picking one sets the pieces below it; changing a
 /// piece afterwards makes it "Custom".
 enum ThemePreset: String, CaseIterable, Identifiable {
-    case tide, graphite, paper, midnight, meadow
+    /// Wake's defaults.
+    case wake, tide, graphite, paper, midnight, meadow
 
     var id: Self { self }
 
@@ -184,7 +185,7 @@ enum ThemePreset: String, CaseIterable, Identifiable {
 
     var theme: ThemePreference {
         switch self {
-        case .tide, .meadow: .auto
+        case .wake, .tide, .meadow: .auto
         case .graphite, .midnight: .dark
         case .paper: .light
         }
@@ -192,6 +193,7 @@ enum ThemePreset: String, CaseIterable, Identifiable {
 
     var accent: AccentChoice {
         switch self {
+        case .wake: .blue
         case .tide: .teal
         case .graphite: .graphite
         case .paper: .orange
@@ -202,7 +204,7 @@ enum ThemePreset: String, CaseIterable, Identifiable {
 
     var glass: GlassStrength {
         switch self {
-        case .tide, .meadow: .balanced
+        case .wake, .tide, .meadow: .balanced
         case .graphite, .paper: .subtle
         case .midnight: .clear
         }
@@ -210,6 +212,7 @@ enum ThemePreset: String, CaseIterable, Identifiable {
 
     var backdrop: BackdropStyle {
         switch self {
+        case .wake: .glass
         case .tide: .gradient
         case .graphite: .solid
         case .paper: .solid
@@ -220,7 +223,7 @@ enum ThemePreset: String, CaseIterable, Identifiable {
 
     var cardStyle: CardStyle {
         switch self {
-        case .tide, .midnight, .meadow: .floating
+        case .wake, .tide, .midnight, .meadow: .floating
         case .graphite: .flat
         case .paper: .outlined
         }

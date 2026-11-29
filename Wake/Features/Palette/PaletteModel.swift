@@ -36,15 +36,21 @@ final class PaletteModel {
     var isCommandMode: Bool { trimmedQuery.hasPrefix(Self.commandPrefix) }
 
     private func commandSections(for query: String, commandLimit: Int, settingLimit: Int) -> [PaletteSection] {
-        let commands = SettingsSearch.commands(for: query, limit: commandLimit + 4)
-            .filter { $0.isInPalette && isAvailable($0) }
+        let commands = SettingsSearch.rankedCommands(query, limit: commandLimit + 4)
+            .filter { $0.command.isInPalette && isAvailable($0.command) }
             .prefix(commandLimit)
         // Shortcut entries would repeat the commands above.
-        let settings = SettingsSearch.results(for: query, in: SettingsEntry.all.filter { $0.section != .shortcuts || $0.id == "columnMode" }, limit: settingLimit)
-        var sections: [PaletteSection] = []
-        if !commands.isEmpty { sections.append(PaletteSection(title: "Commands", items: commands.map(PaletteItem.command))) }
-        if !settings.isEmpty { sections.append(PaletteSection(title: "Settings", items: settings.map(PaletteItem.setting))) }
-        return sections
+        let settings = SettingsSearch.ranked(query, in: SettingsEntry.all.filter { $0.section != .shortcuts || $0.id == "columnMode" }, limit: settingLimit)
+        var sections: [(score: Int, section: PaletteSection)] = []
+        if let best = commands.first?.score {
+            sections.append((best, PaletteSection(title: "Commands", items: commands.map { PaletteItem.command($0.command) })))
+        }
+        if let best = settings.first?.score {
+            sections.append((best, PaletteSection(title: "Settings", items: settings.map { PaletteItem.setting($0.entry) })))
+        }
+        // The section with the closer match goes first, so ↩ picks it ("block ads"
+        // is the setting, not "Allow Ads on This Site"). Commands win a tie.
+        return sections.sorted { $0.score > $1.score }.map(\.section)
     }
 
     var sections: [PaletteSection] {

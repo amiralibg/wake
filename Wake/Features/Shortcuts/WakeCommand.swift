@@ -143,6 +143,18 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         }
     }
 
+    /// The name as it reads right now, for commands that switch something.
+    @MainActor func title(in browser: BrowserModel?) -> String {
+        switch self {
+        case .allowAdsOnSite:
+            ContentBlocker.shared.isAllowed(browser?.webPage?.url) ? "Block Ads on This Site" : title
+        case .zen:
+            browser?.isZen == true ? "Leave Zen" : "Enter Zen"
+        default:
+            title
+        }
+    }
+
     /// Other words people use for it, for search in Settings and ⌘K.
     var keywords: [String] {
         switch self {

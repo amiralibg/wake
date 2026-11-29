@@ -308,6 +308,11 @@ private struct AutofillMenu: View {
     let autofill: PasswordAutofill
 
     static let rowHeight: CGFloat = 40
+
+    /// Wake's accent: the menu lives in its own panel, outside the window's tint.
+    static var accent: Color {
+        AccentChoice(rawValue: UserDefaults.standard.string(forKey: "appearance.accent") ?? "")?.color ?? .accentColor
+    }
     static func height(for items: [PasswordAutofill.MenuItem]) -> CGFloat {
         items.reduce(12) { $0 + ($1 == .manage ? 30 : rowHeight) }
     }
@@ -365,7 +370,7 @@ private struct AutofillMenu: View {
         .padding(.horizontal, 8)
         .frame(height: item == .manage ? 30 : Self.rowHeight)
         .background {
-            if selected { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.accentColor) }
+            if selected { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Self.accent) }
         }
         .contentShape(.rect)
     }

@@ -78,7 +78,7 @@ struct PaletteRow: View {
         case .recent(let page): page.title.isEmpty ? (page.url.host() ?? "") : page.title
         case .openPage(let page): page.title.isEmpty ? (page.url.isFileURL ? page.url.lastPathComponent : page.url.host() ?? "") : page.title
         case .searchOnWeb(let query): "Search \(BrowsingSettings.shared.searchName) for “\(query)”"
-        case .command(let command): command.title
+        case .command(let command): command.title(in: BrowserModel.active)
         case .setting(let entry): entry.label
         }
     }

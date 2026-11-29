@@ -184,27 +184,36 @@ extension SettingsEntry {
 
 /// Ranks entries for what's typed: every word has to match something. A word at the
 /// start of the label beats one inside it, the label beats keywords, keywords beat
-/// the description, and a one-letter typo ("cornr") still finds its word.
+/// the description, and a one-letter typo in a longer word ("cornr") still finds it.
 enum SettingsSearch {
     static func results(for query: String, in entries: [SettingsEntry] = SettingsEntry.all, limit: Int = 12) -> [SettingsEntry] {
+        ranked(query, in: entries, limit: limit).map(\.entry)
+    }
+
+    /// With each match's score, so ⌘K can put the better section first.
+    static func ranked(_ query: String, in entries: [SettingsEntry] = SettingsEntry.all, limit: Int = 12) -> [(entry: SettingsEntry, score: Int)] {
         let words = tokens(query)
         guard !words.isEmpty else { return [] }
         return entries
             .compactMap { entry in score(words, label: entry.label, keywords: entry.keywords, context: [entry.section.title, entry.group ?? ""], detail: entry.detail).map { (entry, $0) } }
             .sorted { $0.1 > $1.1 }
             .prefix(limit)
-            .map(\.0)
+            .map { ($0.0, $0.1) }
     }
 
     /// Commands in ⌘K, ranked the same way.
     static func commands(for query: String, limit: Int = 5) -> [WakeCommand] {
+        rankedCommands(query, limit: limit).map(\.command)
+    }
+
+    static func rankedCommands(_ query: String, limit: Int = 5) -> [(command: WakeCommand, score: Int)] {
         let words = tokens(query)
         guard !words.isEmpty else { return [] }
         return WakeCommand.allCases
             .compactMap { command in score(words, label: command.title, keywords: command.keywords, context: [command.category.title], detail: nil).map { (command, $0) } }
             .sorted { $0.1 > $1.1 }
             .prefix(limit)
-            .map(\.0)
+            .map { ($0.0, $0.1) }
     }
 
     static func tokens(_ text: String) -> [String] {
@@ -229,7 +238,7 @@ enum SettingsSearch {
             else if keywords.contains(where: { $0.contains(word) }) { best = 12 }
             else if context.contains(where: { $0.hasPrefix(word) }) { best = 10 }
             else if word.count >= 3, detail.contains(word) { best = 6 }
-            else if word.count >= 4, (labelWords + keywordWords).contains(where: { isTypo(word, of: $0) }) { best = 8 }
+            else if word.count >= 5, (labelWords + keywordWords).contains(where: { isTypo(word, of: $0) }) { best = 8 }
             guard best > 0 else { return nil }
             total += best
         }
@@ -248,6 +257,8 @@ enum SettingsSearch {
     /// One edit away (two for long words) from the start of `candidate`, so "cornr"
     /// finds "corner" and "apperance" finds "appearance".
     private static func isTypo(_ word: String, of candidate: String) -> Bool {
+        // Typos keep the first letter; without that, "find" read as "wind(ow)".
+        guard word.first == candidate.first else { return false }
         let allowed = word.count >= 7 ? 2 : 1
         let prefix = String(candidate.prefix(word.count + allowed))
         guard abs(prefix.count - word.count) <= allowed else { return false }
