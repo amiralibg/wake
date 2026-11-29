@@ -4,7 +4,7 @@ import SwiftUI
 /// card says what to press. It waits for you (no Next button); it goes away when the
 /// palette opens and comes back if you close it without opening anything.
 struct Spotlight: View {
-    static let space = "wakeWindow"
+    nonisolated static let space = "wakeWindow"
 
     @Environment(BrowserModel.self) private var browser
     @State private var guide = LearnGuide.shared
