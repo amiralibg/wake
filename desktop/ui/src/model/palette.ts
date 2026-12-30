@@ -8,7 +8,7 @@
 import { makeAutoObservable, runInAction } from 'mobx';
 import { host } from '../host/host';
 import { settings } from './settings';
-import { SEARCH_ENGINES, urlFromInput, searchURL, parseSuggestions } from './search';
+import { SEARCH_ENGINES, urlFromInput, searchURL, parseSuggestions, matchesOpenPage } from './search';
 
 export interface SearchResult {
   url: string;
@@ -121,11 +121,7 @@ export class PaletteModel {
   get sections(): PaletteSection[] {
     const query = this.trimmedQuery;
     const lower = query.toLowerCase();
-    // Every word has to appear in the title or the address.
-    const words = lower.split(/\s+/).filter(Boolean);
-    const pages = query
-      ? this.openPages().filter((p) => words.every((w) => p.title.toLowerCase().includes(w) || p.url.toLowerCase().includes(w)))
-      : [];
+    const pages = query ? this.openPages().filter((p) => matchesOpenPage(query, p.title, p.url)) : [];
     const openURLs = new Set(pages.map((p) => p.url));
     const matching = this.recents()
       .filter((r) => !query || r.title.toLowerCase().includes(lower) || r.url.toLowerCase().includes(lower))

@@ -319,6 +319,10 @@ fn run(app: &mut App, target: &Target, window: u64, cmd: &str, msg: &Value, req:
             if let Some(owner) = app.claims.get(thread).and_then(|w| app.windows.get(w)) {
                 owner.window.set_minimized(false);
                 owner.window.set_focus();
+                if let Some(column) = msg.get("column").and_then(Value::as_u64) {
+                    let url = msg.get("url").and_then(Value::as_str);
+                    owner.emit("threads.focusColumn", json!({ "thread": thread, "column": column, "url": url }));
+                }
             }
             Some(Ok(Value::Null))
         }

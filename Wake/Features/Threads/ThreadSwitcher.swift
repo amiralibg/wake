@@ -51,9 +51,28 @@ struct ThreadSwitcher: View {
                 .onChange(of: title) { _, new in browser.renameThread(new) }
                 .accessibilityLabel("Thread name")
             HStack(spacing: 6) {
-                Text(pageCount(browser.thread.pageCount))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                if !browser.trail.columns.isEmpty {
+                    Button {
+                        isPresented = false
+                        Task { @MainActor in
+                            if !browser.isColumnListOpen { browser.toggleColumnList() }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(pageCount(browser.thread.pageCount))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 8, weight: .semibold))
+                        }
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show all columns (⇧⌘A)")
+                } else {
+                    Text(pageCount(browser.thread.pageCount))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 if resolving != browser.thread.id {
                     if canResolveCurrent {

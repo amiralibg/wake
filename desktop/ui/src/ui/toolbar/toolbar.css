@@ -371,6 +371,21 @@
   font-size: 12px;
 }
 
+.switcher-pages-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.switcher-pages-button:hover {
+  background: var(--fill-hover);
+  color: var(--text);
+}
+
 .switcher-empty {
   padding: 14px;
   font-size: 12px;
@@ -467,6 +482,11 @@ button.overflow-badge {
 
 button.overflow-badge:hover {
   background: var(--fill-hover);
+}
+
+.column-count-badge {
+  padding: 0 7px;
+  margin-right: 3px;
 }
 
 .column-list {

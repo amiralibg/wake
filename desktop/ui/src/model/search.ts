@@ -210,3 +210,21 @@ export function parseSuggestions(text: string, query: string): string[] {
     return [];
   }
 }
+
+/** Decodes percent-escapes for matching (mirrors `removingPercentEncoding` on macOS). */
+function decodeAddress(url: string): string {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+}
+
+/** Every word has to appear in the title or the decoded address. */
+export function matchesOpenPage(query: string, title: string, url: string): boolean {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return false;
+  const lowerTitle = title.toLowerCase();
+  const lowerAddress = decodeAddress(url).toLowerCase();
+  return words.every((w) => lowerTitle.includes(w) || lowerAddress.includes(w));
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileURLFromPath, urlFromInput } from './search';
+import { fileURLFromPath, matchesOpenPage, urlFromInput } from './search';
 
 describe('urlFromInput', () => {
   it.each([
@@ -24,5 +24,21 @@ describe('fileURLFromPath', () => {
   it('escapes what a URL path can\'t hold', () => {
     expect(fileURLFromPath('/home/me/a#1?.html')).toBe('file:///home/me/a%231%3F.html');
     expect(fileURLFromPath('C:\\a\\b.html')).toBe('file:///C:/a/b.html');
+  });
+});
+
+describe('matchesOpenPage', () => {
+  it('matches every word across title and address', () => {
+    expect(matchesOpenPage('wake github', 'Wake Browser', 'https://github.com/amiralibg/wake')).toBe(true);
+    expect(matchesOpenPage('wake gitlab', 'Wake Browser', 'https://github.com/amiralibg/wake')).toBe(false);
+  });
+
+  it('decodes percent-encoded spaces and unicode in addresses', () => {
+    expect(matchesOpenPage('my notes', 'Notes', 'file:///home/me/my%20notes.html')).toBe(true);
+    expect(matchesOpenPage('café', 'Wikipedia', 'https://en.wikipedia.org/wiki/Caf%C3%A9')).toBe(true);
+  });
+
+  it('falls back safely on malformed percent sequences', () => {
+    expect(matchesOpenPage('100%', 'Discount', 'https://example.com/100%')).toBe(true);
   });
 });

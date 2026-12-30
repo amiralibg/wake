@@ -4,7 +4,7 @@
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Layers, ChevronDown, Plus, Rows3, X } from 'lucide-react';
+import { Layers, ChevronDown, ChevronRight, Plus, Rows3, X } from 'lucide-react';
 import type { BrowserModel } from '../../model/browser';
 import type { Page } from '../../model/page';
 import { chipsFor } from '../../model/live';
@@ -23,10 +23,11 @@ export const ThreadIsland = observer(function ThreadIsland({ browser }: { browse
   const [detail, setDetail] = useState(0);
   const trail = browser.trail;
   const variants = [
-    { threadWidth: 160, columnTitle: true, columns: true },
-    { threadWidth: 110, columnTitle: false, columns: true },
-    { threadWidth: 0, columnTitle: false, columns: true },
-    { threadWidth: 0, columnTitle: false, columns: false },
+    { threadWidth: 160, columnTitle: true, columns: 'strip' as const },
+    { threadWidth: 110, columnTitle: false, columns: 'strip' as const },
+    { threadWidth: 0, columnTitle: false, columns: 'strip' as const },
+    { threadWidth: 0, columnTitle: false, columns: 'count' as const },
+    { threadWidth: 0, columnTitle: false, columns: 'none' as const },
   ];
   const variant = variants[detail];
 
@@ -61,10 +62,23 @@ export const ThreadIsland = observer(function ThreadIsland({ browser }: { browse
         )}
         <ChevronDown size={10} strokeWidth={3} className="tertiary" />
       </button>
-      {variant.columns && trail.columns.length > 0 && (
+      {variant.columns === 'strip' && trail.columns.length > 0 && (
         <>
           <span className="toolbar-divider" />
           <TrailStrip browser={browser} showsTitle={variant.columnTitle} />
+        </>
+      )}
+      {variant.columns === 'count' && trail.columns.length > 0 && (
+        <>
+          <span className="toolbar-divider" />
+          <button
+            className="overflow-badge column-count-badge secondary"
+            title={`Show all ${trail.columns.length} columns (Ctrl+Shift+A)`}
+            aria-label={`Show all ${trail.columns.length} columns`}
+            onClick={() => browser.toggleColumnList()}
+          >
+            {trail.columns.length}
+          </button>
         </>
       )}
       {browser.isColumnListOpen && ref.current && (
@@ -266,7 +280,21 @@ const ThreadSwitcher = observer(function ThreadSwitcher({ browser, anchor, onClo
           }}
         />
         <div className="switcher-meta">
-          <span className="secondary">{count === 1 ? '1 page' : `${count} pages`}</span>
+          {browser.trail.columns.length > 0 ? (
+            <button
+              className="switcher-pages-button secondary"
+              title="Show all columns (Ctrl+Shift+A)"
+              onClick={() => {
+                onClose();
+                if (!browser.isColumnListOpen) browser.toggleColumnList();
+              }}
+            >
+              <span>{count === 1 ? '1 page' : `${count} pages`}</span>
+              <ChevronRight size={11} />
+            </button>
+          ) : (
+            <span className="secondary">{count === 1 ? '1 page' : `${count} pages`}</span>
+          )}
           <span style={{ flex: 1 }} />
           {!resolving && count > 0 && (
             <button className="button small" onClick={() => setResolving(true)}>

@@ -72,6 +72,11 @@ export const App = observer(function App({ browser }: { browser: BrowserModel })
         browser.trail.open(url);
         host.send('window.focusID', { id: browser.windowID });
       }),
+      host.on('threads.focusColumn', ({ thread, column, url }) => {
+        if (typeof thread === 'string' && typeof column === 'number') {
+          browser.focusOwnedColumn(thread, column, typeof url === 'string' ? url : null);
+        }
+      }),
       reaction(
         () => settings.scansPorts,
         (on) => (on ? devServers.start() : devServers.stop()),

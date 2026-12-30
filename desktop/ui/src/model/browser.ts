@@ -174,21 +174,37 @@ export class BrowserModel {
     return pages;
   }
 
-  /**
-   * Goes to a column from Ctrl+K, bringing its thread forward.
-   * Limitation: a thread shown in another window comes forward at that window's
-   * focused column, since the column is in another window's UI.
-   */
+  /** Goes to a column from Ctrl+K, bringing its thread (or owning window) forward. */
   async jumpTo(target: OpenPage) {
     this.hidePalette();
     const owner = threadStore.owner(target.threadID);
     if (owner != null && owner !== this.windowID) {
-      host.send('threads.focusOwner', { thread: target.threadID });
+      host.send('threads.focusOwner', { thread: target.threadID, column: target.columnIndex, url: target.url });
       return;
     }
     await this.switchToThread(target.threadID);
     const index = target.pageID ? this.trail.columns.findIndex((c) => c.id === target.pageID) : -1;
     this.trail.focus(index >= 0 ? index : target.columnIndex);
+  }
+
+  /** Focuses a column requested by another window's Ctrl+K jump. */
+  focusOwnedColumn(threadID: string, columnIndex: number, url?: string | null) {
+    if (this.thread.id !== threadID) return;
+    const byIndex = this.trail.columns[columnIndex];
+    if (byIndex && (!url || byIndex.address === url)) {
+      this.trail.focus(columnIndex);
+      return;
+    }
+    if (url) {
+      const byURL = this.trail.columns.findIndex((c) => c.address === url);
+      if (byURL >= 0) {
+        this.trail.focus(byURL);
+        return;
+      }
+    }
+    if (columnIndex >= 0 && columnIndex < this.trail.columns.length) {
+      this.trail.focus(columnIndex);
+    }
   }
 
   /** Ctrl+O. */
