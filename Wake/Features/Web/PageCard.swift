@@ -194,7 +194,7 @@ private struct PageFailureView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .underline()
-                    .help("Trusts this certificate until you quit Wake")
+                    .help("Trusts this one certificate until you quit Wake")
             }
         }
         .padding(24)
@@ -202,8 +202,8 @@ private struct PageFailureView: View {
         .background(Color(nsColor: .textBackgroundColor))
         .task(id: failure.kind) {
             guard failure.kind == .offline else { return }
-            await Connection.backOnline()
-            if !Task.isCancelled { page.reload() }
+            await Connection.backOnline(patience: .seconds(5 * pow(2, Double(min(page.offlineRetries, 6)))))
+            if !Task.isCancelled { page.retryAfterOffline() }
         }
     }
 }

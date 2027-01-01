@@ -152,6 +152,7 @@ private struct DownloadRow: View {
         .contentShape(.rect)
         .onHover { isHovering = $0 }
         .onTapGesture(perform: item.open)
+        .help(item.movedElsewhere ?? "")
         // Drag the file out to Finder, a message or a page's upload field.
         .onDrag {
             guard item.state == .finished, !isMissing, let file = item.file else { return NSItemProvider() }
@@ -221,6 +222,7 @@ private struct DownloadRow: View {
             let left = Double(item.total - item.received) / item.speed
             return "\(amount) · \(Self.time(left)) left"
         case .finished:
+            if item.movedElsewhere != nil, !isMissing { return "In Downloads: couldn't save where you chose" }
             return isMissing ? "Moved or deleted" : [Self.size(item.received), item.source?.host()].compactMap(\.self).joined(separator: " · ")
         case .cancelled: return "Cancelled"
         case .failed(let reason): return reason

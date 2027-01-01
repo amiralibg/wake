@@ -38,6 +38,11 @@ final class DownloadItem: NSObject, Identifiable {
     @ObservationIgnored private var partial: URL? {
         didSet { DownloadStore.shared.partialChanged(from: oldValue, to: partial) }
     }
+    /// The file is whole and being put in its place.
+    @ObservationIgnored private var isMoving = false
+    @ObservationIgnored private var isDiscarded = false
+    /// Why it isn't where you asked: it's in Downloads instead.
+    private(set) var movedElsewhere: String?
     /// You chose the name and place, and agreed to replace what was there.
     @ObservationIgnored private var replacesFile = false
     @ObservationIgnored private(set) var resumeData: Data?
@@ -118,13 +123,14 @@ final class DownloadItem: NSObject, Identifiable {
     }
 
     func cancel() {
-        guard isRunning else { return }
+        // Whole already, and on its way to its place.
+        guard isRunning, !isMoving else { return }
         state = .cancelled
         ticker?.cancel()
         download?.cancel { [weak self] data in
             guard let self else { return }
-            self.resumeData = data
-            if data == nil { self.removePartial() }
+            self.resumeData = self.isDiscarded ? nil : data
+            if self.resumeData == nil { self.removePartial() }
             self.onEnd(self)
         }
     }
@@ -159,12 +165,21 @@ final class DownloadItem: NSObject, Identifiable {
         readProgress()
         self.state = state
         download = nil
+        DownloadStore.shared.release(file)
         onEnd(self)
     }
 
     private func removePartial() {
         if let partial { try? FileManager.default.removeItem(at: partial) }
         partial = nil
+    }
+
+    /// Taken off the list: a half file kept for resuming has no use any more.
+    func discard() {
+        cancel()
+        isDiscarded = true
+        resumeData = nil
+        if !isMoving { removePartial() }
     }
 }
 
@@ -179,20 +194,17 @@ extension DownloadItem: WKDownloadDelegate {
                 onAbandon(self)
                 return nil
             }
-            // Into Wake's own folder first: the sandbox allows only the exact file chosen,
-            // and a file you said to replace stays until the new one is whole.
-            let partial = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + DownloadStore.partialSuffix)
+            // Into Downloads first, like any other: a file you said to replace stays until
+            // the new one is whole, and macOS marks files from a container's temporary
+            // folder so that programs among them can't run.
             name = chosen.lastPathComponent
             file = chosen
-            self.partial = partial
             replacesFile = true
-            return partial
+        } else {
+            replacesFile = false
+            file = DownloadStore.shared.reserveURL(for: name)
         }
-        replacesFile = false
-        let target = DownloadStore.freeURL(for: name)
-        let partial = DownloadStore.freeURL(for: target.lastPathComponent + DownloadStore.partialSuffix)
-        file = target
-        self.partial = partial
+        partial = DownloadStore.shared.reserveURL(for: name + DownloadStore.partialSuffix)
         return partial
     }
 
@@ -218,26 +230,49 @@ extension DownloadItem: WKDownloadDelegate {
 
     func downloadDidFinish(_ download: WKDownload) {
         guard let partial, let file else { return end(.finished) }
-        // Something else may have taken the name meanwhile.
-        let target = replacesFile ? file : DownloadStore.freeURL(for: file.lastPathComponent)
+        isMoving = true
+        let replaces = replacesFile
         Task {
             // Off the main thread: to another disk, moving is copying.
-            let problem = await Task.detached { () -> String? in
-                do {
-                    try? FileManager.default.removeItem(at: target)
-                    try FileManager.default.moveItem(at: partial, to: target)
-                    return nil
-                } catch { return error.localizedDescription }
-            }.value
-            if let problem {
-                removePartial()
-                end(.failed(problem))
-            } else {
-                self.file = target
-                name = target.lastPathComponent
-                self.partial = nil
-                end(.finished)
+            var problem = await Task.detached { Self.place(partial, at: file, replacing: replaces) }.value
+            var target = file
+            if problem != nil {
+                // Never lose a file that arrived: it stays in Downloads, under a free name.
+                target = DownloadStore.shared.reserveURL(for: file.lastPathComponent)
+                if Self.place(partial, at: target, replacing: false) == nil {
+                    if replaces { movedElsewhere = problem }
+                    problem = nil
+                } else {
+                    target = partial
+                }
             }
+            isMoving = false
+            self.file = target
+            name = target.lastPathComponent
+            self.partial = nil
+            end(.finished)
+        }
+    }
+
+    /// Puts a whole file where it belongs. What was there is only replaced once the new
+    /// file is next to it, and never unless you said so. Returns what went wrong.
+    private nonisolated static func place(_ partial: URL, at target: URL, replacing: Bool) -> String? {
+        let files = FileManager.default
+        do {
+            guard replacing, files.fileExists(atPath: target.path) else {
+                try files.moveItem(at: partial, to: target)
+                return nil
+            }
+            // A folder on the target's own disk, which the sandbox allows for this.
+            let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: target, create: true)
+            defer { try? files.removeItem(at: folder) }
+            let staged = folder.appending(path: target.lastPathComponent)
+            try files.copyItem(at: partial, to: staged)
+            _ = try files.replaceItemAt(target, withItemAt: staged)
+            try? files.removeItem(at: partial)
+            return nil
+        } catch {
+            return error.localizedDescription
         }
     }
 

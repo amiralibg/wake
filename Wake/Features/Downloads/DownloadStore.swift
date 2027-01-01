@@ -46,6 +46,7 @@ final class DownloadStore {
     func partialChanged(from old: URL?, to new: URL?) {
         guard old != new else { return }
         Self.partials = Self.partials.filter { $0 != old?.path } + [new?.path].compactMap(\.self)
+        release(old)
     }
 
     var running: [DownloadItem] { items.filter(\.isRunning) }
@@ -60,7 +61,10 @@ final class DownloadStore {
     func begin(_ download: WKDownload, from window: NSWindow?) {
         let item = DownloadItem(download, from: window)
         item.onEnd = { [weak self] in self?.ended($0) }
-        item.onAbandon = { [weak self] item in self?.items.removeAll { $0 === item } }
+        item.onAbandon = { [weak self] item in
+            self?.release(item.file)
+            self?.items.removeAll { $0 === item }
+        }
         items.insert(item, at: 0)
         (BrowserModel.model(for: window) ?? BrowserModel.active)?.glanceAtToolbar()
     }
@@ -83,13 +87,15 @@ final class DownloadStore {
     func markSeen() { hasNews = false }
 
     func remove(_ item: DownloadItem) {
-        item.cancel()
+        item.discard()
+        release(item.file)
         items.removeAll { $0 === item }
         save()
     }
 
     /// Empties the list. The files stay.
     func clear() {
+        items.filter { !$0.isRunning }.forEach { $0.discard() }
         items.removeAll { !$0.isRunning }
         hasNews = false
         save()
@@ -113,15 +119,30 @@ final class DownloadStore {
         return folder.resolvingSymlinksInPath()
     }
 
-    /// "report.pdf", or "report 2.pdf" when that's taken.
-    static func freeURL(for name: String) -> URL {
+    /// Names given out to downloads that haven't made their files yet. Several started
+    /// together would otherwise all find the same name free.
+    @ObservationIgnored private var reserved: Set<String> = []
+
+    func release(_ url: URL?) { if let url { reserved.remove(url.path) } }
+
+    /// "report.pdf", or "report 2.pdf" when that's taken, and keeps it for the caller
+    /// until `release(_:)`.
+    func reserveURL(for name: String) -> URL {
+        let url = freeURL(for: name)
+        reserved.insert(url.path)
+        return url
+    }
+
+    private func freeURL(for name: String) -> URL {
+        let folder = Self.folder
+        func isFree(_ url: URL) -> Bool { !reserved.contains(url.path) && !FileManager.default.fileExists(atPath: url.path) }
         let wanted = folder.appending(path: name, directoryHint: .notDirectory)
-        guard FileManager.default.fileExists(atPath: wanted.path) else { return wanted }
+        if isFree(wanted) { return wanted }
         let base = wanted.deletingPathExtension().lastPathComponent
         let suffix = wanted.pathExtension.isEmpty ? "" : "." + wanted.pathExtension
         for number in 2...999 {
             let next = folder.appending(path: "\(base) \(number)\(suffix)", directoryHint: .notDirectory)
-            if !FileManager.default.fileExists(atPath: next.path) { return next }
+            if isFree(next) { return next }
         }
         return folder.appending(path: "\(base) \(UUID().uuidString)\(suffix)", directoryHint: .notDirectory)
     }

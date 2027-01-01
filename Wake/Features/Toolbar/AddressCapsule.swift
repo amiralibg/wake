@@ -68,12 +68,13 @@ struct AddressCapsule: View {
 
     private var symbol: String {
         guard let page, page.address != nil, page.failure == nil else { return "magnifyingglass" }
-        if isPlainHTTP { return "lock.open" }
+        if isPlainHTTP || page.usesTrustedCertificate { return "lock.open" }
         return page.isSecure ? "lock.fill" : "magnifyingglass"
     }
 
     private var help: String {
         guard let address = page?.address?.absoluteString else { return "Search or enter address" }
+        if page?.usesTrustedCertificate == true, page?.failure == nil { return "Certificate not trusted by your Mac · \(address)" }
         return isPlainHTTP && page?.failure == nil ? "Not encrypted · \(address)" : address
     }
 

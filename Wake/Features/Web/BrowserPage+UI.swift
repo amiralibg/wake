@@ -19,7 +19,10 @@ extension BrowserPage: WKUIDelegate {
             if mayOpen(url) { onOpenLink?(url, false) }
             return nil
         }
-        return onOpenPopup?(configuration)
+        let popup = onOpenPopup?(configuration)
+        let address = action.request.url?.absoluteString ?? ""
+        (popup?.navigationDelegate as? BrowserPage)?.wasOpenedBlank = address.isEmpty || address == "about:blank"
+        return popup
     }
 
     func webViewDidClose(_ webView: WKWebView) {
@@ -96,7 +99,9 @@ extension BrowserPage: WKUIDelegate {
         default: ([.camera, .microphone], "camera and microphone")
         }
         let site = Self.site(of: origin)
+        guard refusals < 2 else { return .deny }
         let isAllowed = await PageDialogs.permission(for: kinds, title: "Let \(site) use your \(what)?", on: site, in: webView.window)
+        if !isAllowed { refusals += 1 }
         return isAllowed ? .grant : .deny
     }
 
@@ -110,8 +115,10 @@ extension BrowserPage: WKUIDelegate {
         decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
     ) {
         let site = Self.site(of: origin)
+        guard refusals < 2 else { return decisionHandler(.deny) }
         Task {
             let isAllowed = await PageDialogs.permission(for: [.location], title: "Let \(site) see your location?", on: site, in: webView.window)
+            if !isAllowed { refusals += 1 }
             decisionHandler(isAllowed ? .grant : .deny)
         }
     }

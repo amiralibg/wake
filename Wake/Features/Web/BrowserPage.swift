@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Observation
 import WebKit
 
@@ -30,6 +31,16 @@ final class BrowserPage: NSObject, Identifiable {
     @ObservationIgnored var dialogCount = 0
     @ObservationIgnored var areDialogsBlocked = false
     @ObservationIgnored private var crashes: [Date] = []
+    /// Opened by `window.open()` without an address.
+    @ObservationIgnored var wasOpenedBlank = false
+    /// A question about opening another app is up: a page can ask one at a time.
+    @ObservationIgnored private var isAskingToOpenApp = false
+    /// "Don't Allow" answers since this document loaded; after two it isn't asked about.
+    @ObservationIgnored var refusals = 0
+    /// Automatic reloads after "offline" that failed again, for waiting longer each time.
+    @ObservationIgnored private(set) var offlineRetries = 0
+    /// The certificate each host last showed.
+    @ObservationIgnored private var shownCertificates: [String: Data] = [:]
     /// Reported by the page: audio or video is playing.
     private(set) var isPlayingMedia = false
     /// Reported by the page: a form has input that hasn't been submitted.
@@ -197,13 +208,29 @@ final class BrowserPage: NSObject, Identifiable {
 
     func dismissFailure() { clearFailure() }
 
-    /// "Continue Anyway": trusts the host's certificate until Wake quits.
+    /// "Continue Anyway": trusts this very certificate for the host until Wake quits.
+    /// Another one (on another network, say) is a new question.
     func trustCertificate(of host: String) {
-        Self.trustedHosts.insert(host)
+        Self.trustedCertificates[host] = shownCertificates[host]
         reload()
     }
 
-    private static var trustedHosts: Set<String> = []
+    /// The page's certificate was accepted by you, not by macOS.
+    var usesTrustedCertificate: Bool {
+        url?.scheme == "https" && (url?.host()).map { Self.trustedCertificates[$0] != nil } ?? false
+    }
+
+    private static var trustedCertificates: [String: Data] = [:]
+
+    private static func fingerprint(of trust: SecTrust) -> Data? {
+        (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first.map { Data(SHA256.hash(data: SecCertificateCopyData($0) as Data)) }
+    }
+
+    /// The Mac is online again, or may be: try the page.
+    func retryAfterOffline() {
+        offlineRetries += 1
+        reload()
+    }
 
     /// Back and forward history and scroll position, to hand to `resume(_:at:)`.
     /// nil where it can't be used again: local files need read access granted anew.
@@ -221,8 +248,11 @@ final class BrowserPage: NSObject, Identifiable {
 
     /// The navigation turned into a download or another app's link. A column opened
     /// just for it has nothing to show, so it goes, without a trace in Reopen Closed.
+    ///
+    /// A pop-up opened blank is different: its opener may have written a page into it,
+    /// which WebKit doesn't count as one.
     func closeIfEmpty() {
-        guard failure == nil, webView.backForwardList.currentItem == nil, let onClose else { return }
+        guard failure == nil, !wasOpenedBlank, webView.backForwardList.currentItem == nil, let onClose else { return }
         isEphemeral = true
         onClose()
     }
@@ -603,7 +633,7 @@ extension BrowserPage: WKNavigationDelegate {
         }
         // mailto:, facetime:, app deep links… belong to other apps.
         let site = Self.site(of: action.sourceFrame.securityOrigin)
-        let wasClicked = action.navigationType == .linkActivated
+        let wasClicked = action.navigationType == .linkActivated && Self.isByHand(action)
         Task {
             await openInAnotherApp(url, scheme: scheme, from: site, wasClicked: wasClicked)
             closeIfEmpty()
@@ -611,9 +641,21 @@ extension BrowserPage: WKNavigationDelegate {
         return (.cancel, preferences)
     }
 
+    /// Whether a person did it. A script's `link.click()` also counts as an activated
+    /// link; WebKit knows the difference but only says so privately. Without an answer
+    /// it's taken for a script, which means Wake asks.
+    private static func isByHand(_ action: WKNavigationAction) -> Bool {
+        guard action.responds(to: NSSelectorFromString("_isUserInitiated")) else { return false }
+        return action.value(forKey: "_isUserInitiated") as? Bool ?? false
+    }
+
     /// A click on a mail or phone link just opens it. Anything else asks first, or any
     /// page could start any app on the Mac.
     private func openInAnotherApp(_ url: URL, scheme: String, from site: String, wasClicked: Bool) async {
+        // The page's scripts go on while a sheet is up and could pile up dozens.
+        guard !isAskingToOpenApp, !areDialogsBlocked, refusals < 2 else { return }
+        isAskingToOpenApp = true
+        defer { isAskingToOpenApp = false }
         guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else {
             if wasClicked, let window = webView.window {
                 _ = await PageDialogs.ask("No app opens \(scheme): links", detail: "The app this link is for isn't on this Mac.", in: window)
@@ -627,7 +669,10 @@ extension BrowserPage: WKNavigationDelegate {
             guard await PageDialogs.permission(
                 for: [.app(scheme: scheme)], title: "Open \(name)?", detail: "\(asker) wants to open a link in \(name).",
                 confirm: "Open", on: site, in: webView.window
-            ) else { return }
+            ) else {
+                refusals += 1
+                return
+            }
         }
         NSWorkspace.shared.open(url)
     }
@@ -666,7 +711,10 @@ extension BrowserPage: WKNavigationDelegate {
             guard let credential = await PageDialogs.askForSignIn(challenge, in: window) else { return (.rejectProtectionSpace, nil) }
             return (.useCredential, credential)
         case NSURLAuthenticationMethodServerTrust:
-            guard Self.trustedHosts.contains(space.host), let trust = space.serverTrust else { return (.performDefaultHandling, nil) }
+            guard let trust = space.serverTrust else { return (.performDefaultHandling, nil) }
+            let shown = Self.fingerprint(of: trust)
+            shownCertificates[space.host] = shown
+            guard let shown, Self.trustedCertificates[space.host] == shown else { return (.performDefaultHandling, nil) }
             return (.useCredential, URLCredential(trust: trust))
         default:
             return (.performDefaultHandling, nil)
@@ -729,6 +777,7 @@ extension BrowserPage: WKNavigationDelegate {
         // A new document: whatever the old one was playing or holding is gone.
         faviconURL = nil
         dialogCount = 0
+        refusals = 0
         areDialogsBlocked = false
         applySiteZoom()
         isPlayingMedia = false
@@ -769,6 +818,7 @@ extension BrowserPage: WKNavigationDelegate {
             }
         }
         Task { await resolveFavicon() }
+        offlineRetries = 0
         session?.documentFinished()
         onDidFinish?(self)
     }

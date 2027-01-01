@@ -227,6 +227,8 @@ enum DebugLaunch {
         case "crash":
             // Takes the page's process down, as a crash would.
             _ = browser.webPage?.webView.perform(NSSelectorFromString("_killWebContentProcess"))
+        case "trust":
+            if case .certificate(let host)? = browser.webPage?.failure?.kind { browser.webPage?.trustCertificate(of: host) }
         case "printpdf":
             // The same operation as ⌘P, saved to <container>/tmp/print.pdf.
             guard let view = browser.webPage?.webView, let window = view.window else { return }

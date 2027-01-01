@@ -25,6 +25,10 @@ struct PageFailure: Equatable {
     init(_ error: NSError, url: URL?) {
         let host = url.map(Self.place) ?? "the site"
         switch (error.domain, error.code) {
+        case (NSURLErrorDomain, NSURLErrorNotConnectedToInternet) where Self.isOnLocalNetwork(url):
+            // What macOS answers when Wake may not use the local network.
+            self.init(symbol: "network.slash", title: "Can't reach \(host) on your network",
+                      detail: "If you're connected, allow Wake in System Settings ▸ Privacy & Security ▸ Local Network.")
         case (NSURLErrorDomain, NSURLErrorNotConnectedToInternet), (NSURLErrorDomain, NSURLErrorDataNotAllowed):
             self.init(kind: .offline, symbol: "wifi.slash", title: "You're offline",
                       detail: "This page loads by itself when the connection is back.")
@@ -58,6 +62,13 @@ struct PageFailure: Equatable {
         default:
             self.init(title: "This page couldn't load", detail: error.localizedDescription)
         }
+    }
+
+    private static func isOnLocalNetwork(_ url: URL?) -> Bool {
+        guard let host = url?.host() else { return false }
+        if host.hasSuffix(".local") || host.hasPrefix("192.168.") || host.hasPrefix("10.") { return true }
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        return parts.count == 4 && parts[0] == 172 && (16...31).contains(parts[1])
     }
 
     /// The host as people read it, with a port when it has one (localhost:3000).
