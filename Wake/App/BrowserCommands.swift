@@ -92,39 +92,11 @@ struct BrowserCommands: Commands {
         }
 
         CommandMenu("Go") {
-            item(.commandPalette, "Command Palette")
+            goToColumns
             Divider()
-            item(.previousColumn, "Previous Column")
-            item(.nextColumn, "Next Column")
-            item(.columnLeft, "Column to the Left")
-            item(.columnRight, "Column to the Right")
-            item(.showAllColumns, "Show All Columns")
-            item(.cycleColumns, "Cycle Columns")
-            item(.cycleColumnsBackwards, "Cycle Columns Backwards")
-            Menu("Column") {
-                ForEach(1..<9) { number in
-                    Button("Column \(number)") { browser?.trail.focus(number - 1) }
-                        .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command)
-                }
-                item(.lastColumn, "Last Column")
-            }
+            goMoving
             Divider()
-            item(.moveColumnLeft, "Move Column Left")
-            item(.moveColumnRight, "Move Column Right")
-            Divider()
-            item(.back, "Back in Page")
-            item(.forward, "Forward in Page")
-            Divider()
-            item(.reload, "Reload Page")
-            item(.reloadWithoutCache, "Reload Without Cache")
-            item(.stopLoading, "Stop Loading")
-            Divider()
-            item(.downloads, "Downloads")
-            item(.mutePage, browser?.webPage?.isMuted == true ? "Unmute Page" : "Mute Page")
-            item(.popOut, "Pop Out Element…")
-            if ContentBlocker.shared.isEnabled {
-                item(.allowAdsOnSite, ContentBlocker.shared.isAllowed(browser?.webPage?.url) ? "Block Ads on This Site" : "Allow Ads on This Site")
-            }
+            goPage
         }
 
         CommandMenu("Moments") {
@@ -169,6 +141,48 @@ struct BrowserCommands: Commands {
                 Button(app.title) { browser?.toggleApp(index: index) }
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .control)
             }
+        }
+    }
+
+    // The Go menu, in parts: in one piece Xcode 26's compiler gives up on its type.
+
+    @ViewBuilder private var goToColumns: some View {
+        item(.commandPalette, "Command Palette")
+        Divider()
+        item(.previousColumn, "Previous Column")
+        item(.nextColumn, "Next Column")
+        item(.columnLeft, "Column to the Left")
+        item(.columnRight, "Column to the Right")
+        item(.showAllColumns, "Show All Columns")
+        item(.cycleColumns, "Cycle Columns")
+        item(.cycleColumnsBackwards, "Cycle Columns Backwards")
+        Menu("Column") {
+            ForEach(1..<9) { number in
+                Button("Column \(number)") { browser?.trail.focus(number - 1) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command)
+            }
+            item(.lastColumn, "Last Column")
+        }
+    }
+
+    @ViewBuilder private var goMoving: some View {
+        item(.moveColumnLeft, "Move Column Left")
+        item(.moveColumnRight, "Move Column Right")
+        Divider()
+        item(.back, "Back in Page")
+        item(.forward, "Forward in Page")
+    }
+
+    @ViewBuilder private var goPage: some View {
+        item(.reload, "Reload Page")
+        item(.reloadWithoutCache, "Reload Without Cache")
+        item(.stopLoading, "Stop Loading")
+        Divider()
+        item(.downloads, "Downloads")
+        item(.mutePage, browser?.webPage?.isMuted == true ? "Unmute Page" : "Mute Page")
+        item(.popOut, "Pop Out Element…")
+        if ContentBlocker.shared.isEnabled {
+            item(.allowAdsOnSite, ContentBlocker.shared.isAllowed(browser?.webPage?.url) ? "Block Ads on This Site" : "Allow Ads on This Site")
         }
     }
 
