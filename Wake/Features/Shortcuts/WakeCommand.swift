@@ -16,6 +16,7 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case commandPalette, newThread, resolveThread, deleteThread, closeWindow
     // Page
     case back, forward, reload, reloadWithoutCache, stopLoading
+    case printPage, downloads, mutePage
     case zoomIn, zoomOut, actualSize, copyAddress, popOut, findInPage, findNext, findPrevious
     // View
     case zen, editTheme
@@ -62,7 +63,7 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     var category: Category {
         switch self {
         case .settings, .showShortcuts, .extensions, .checkForUpdates, .pinApp, .importData, .addExtension, .learnWake: .wake
-        case .allowAdsOnSite, .styleSite: .page
+        case .allowAdsOnSite, .styleSite, .printPage, .downloads, .mutePage: .page
         case .newColumn, .openLocation, .openFile, .closeColumn, .reopenColumn, .duplicateColumn,
              .previousColumn, .nextColumn, .columnLeft, .columnRight, .showAllColumns,
              .cycleColumns, .cycleColumnsBackwards, .lastColumn, .moveColumnLeft, .moveColumnRight,
@@ -112,6 +113,9 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .reload: "Reload Page"
         case .reloadWithoutCache: "Reload Without Cache"
         case .stopLoading: "Stop Loading"
+        case .printPage: "Print"
+        case .downloads: "Downloads"
+        case .mutePage: "Mute Page"
         case .zoomIn: "Zoom In"
         case .zoomOut: "Zoom Out"
         case .actualSize: "Actual Size"
@@ -152,6 +156,8 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .allowAdsOnSite:
             ContentBlocker.shared.isAllowed(browser?.webPage?.url) ? "Block Ads on This Site" : title
+        case .mutePage:
+            browser?.webPage?.isMuted == true ? "Unmute Page" : title
         case .zen:
             browser?.isZen == true ? "Leave Zen" : "Enter Zen"
         default:
@@ -174,6 +180,9 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .back: ["history back", "previous page"]
         case .forward: ["next page"]
         case .reload: ["refresh"]
+        case .printPage: ["pdf", "paper", "save as pdf"]
+        case .downloads: ["files", "saved", "download list"]
+        case .mutePage: ["sound", "audio", "silence", "volume"]
         case .zoomIn: ["bigger", "larger text"]
         case .zoomOut: ["smaller"]
         case .copyAddress: ["url", "link"]
@@ -224,6 +233,9 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .reload: KeyCombo("r", .command)
         case .reloadWithoutCache: KeyCombo("r", [.command, .option])
         case .stopLoading: KeyCombo(".", .command)
+        case .printPage: KeyCombo("p", .command)
+        case .downloads: KeyCombo("l", [.command, .option])
+        case .mutePage: KeyCombo("m", [.command, .control])
         case .zoomIn: KeyCombo("=", .command)
         case .zoomOut: KeyCombo("-", .command)
         case .actualSize: KeyCombo("0", .command)
@@ -263,7 +275,7 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .allowAdsOnSite: ContentBlocker.shared.isEnabled && browser?.webPage?.url?.host() != nil
         case .back: browser?.page?.canGoBack ?? false
         case .forward: browser?.page?.canGoForward ?? false
-        case .closeColumn, .duplicateColumn, .reload, .reloadWithoutCache, .stopLoading, .zoomIn, .zoomOut,
+        case .closeColumn, .duplicateColumn, .printPage, .mutePage, .reload, .reloadWithoutCache, .stopLoading, .zoomIn, .zoomOut,
              .actualSize, .copyAddress, .popOut, .saveMoment, .pinApp, .widerColumn, .narrowerColumn,
              .defaultColumnWidth, .findInPage, .findNext, .findPrevious, .devTools, .webInspector,
              .inspectElement, .console, .pageSource, .network, .storage, .performance,
@@ -317,6 +329,9 @@ enum WakeCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .reload: browser?.webPage?.reload()
         case .reloadWithoutCache: browser?.webPage?.reloadFromOrigin()
         case .stopLoading: browser?.webPage?.stopLoading()
+        case .printPage: browser?.webPage?.printPage()
+        case .downloads: browser?.toggleDownloads()
+        case .mutePage: if let page = browser?.webPage { page.setMuted(!page.isMuted) }
         case .zoomIn: browser?.webPage?.zoomIn()
         case .zoomOut: browser?.webPage?.zoomOut()
         case .actualSize: browser?.webPage?.resetZoom()

@@ -12,6 +12,8 @@ final class BrowserThread: Identifiable {
         let widthFraction: CGFloat?
         /// Where the page was scrolled to, when the thread was discarded (not saved).
         var scrollY: Double?
+        /// Back and forward history, with scroll positions (not saved, like `scrollY`).
+        var state: Any?
     }
 
     let id: UUID
@@ -73,6 +75,7 @@ final class BrowserThread: Identifiable {
         var columns = current.columns
         let pages = trail.columns.filter { !$0.isEphemeral && ($0.url ?? $0.requestedURL) != nil }
         for (index, page) in pages.enumerated() where columns.indices.contains(index) {
+            columns[index].state = page.interactionState
             columns[index].scrollY = await page.scrollY()
         }
         guard stillWanted(), isLoaded else { return }

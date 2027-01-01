@@ -55,6 +55,10 @@ struct BrowserCommands: Commands {
         // own "Close" item, which would claim ⌘W as well.
         CommandGroup(replacing: .saveItem) {}
 
+        CommandGroup(replacing: .printItem) {
+            item(.printPage, "Print…")
+        }
+
         CommandGroup(after: .pasteboard) {
             Divider()
             item(.copyAddress)
@@ -115,6 +119,8 @@ struct BrowserCommands: Commands {
             item(.reloadWithoutCache, "Reload Without Cache")
             item(.stopLoading, "Stop Loading")
             Divider()
+            item(.downloads, "Downloads")
+            item(.mutePage, browser?.webPage?.isMuted == true ? "Unmute Page" : "Mute Page")
             item(.popOut, "Pop Out Element…")
             if ContentBlocker.shared.isEnabled {
                 item(.allowAdsOnSite, ContentBlocker.shared.isAllowed(browser?.webPage?.url) ? "Block Ads on This Site" : "Allow Ads on This Site")

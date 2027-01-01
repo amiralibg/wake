@@ -37,6 +37,9 @@ struct TrailStrip: View {
                             Button("Forget Width for This Site") { SiteWidthRules.shared.forget(url) }
                         }
                     }
+                    if !page.isDevTools, page.isPlayingMedia || page.isMuted {
+                        Button(page.isMuted ? "Unmute" : "Mute") { page.setMuted(!page.isMuted) }
+                    }
                     Button("Close Column") { onClose(page) }
                 }
             }
@@ -98,6 +101,12 @@ private struct TrailChip: View {
                                 .transition(.scale.combined(with: .opacity))
                         }
                     }
+                if page.isMuted {
+                    Image(systemName: "speaker.slash.fill")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Muted")
+                }
                 if isFocused, showsTitle {
                     Text(page.displayTitle)
                         .font(.system(size: 12, weight: .medium))

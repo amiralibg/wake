@@ -16,7 +16,8 @@ struct PaletteRow: View {
                     Text(subtitle)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(item.isPage ? 1 : 2)
+                        .truncationMode(.middle)
                 }
             }
             Spacer(minLength: 8)
@@ -41,7 +42,10 @@ struct PaletteRow: View {
     @ViewBuilder private var icon: some View {
         switch item {
         case .open(let url):
-            Favicon(url: nil, host: url.host() ?? "", size: 22)
+            // Only for sites you've been to: asking for the icon of every half-typed name
+            // would tell strangers what you're typing.
+            let host = url.host() ?? ""
+            Favicon(url: HistoryStore.shared.hasVisited(host) ? URL(string: "https://\(host)/favicon.ico") : nil, host: host, size: 22)
         case .result(let result):
             Favicon(url: URL(string: "https://\(result.url.host() ?? "")/favicon.ico"), host: result.host, size: 22)
         case .recent(let page):
@@ -72,7 +76,7 @@ struct PaletteRow: View {
 
     private var title: String {
         switch item {
-        case .open(let url): "Open \(url.isFileURL ? url.lastPathComponent : url.host() ?? url.absoluteString)"
+        case .open(let url): "Open \(url.isFileURL || url.host() != nil ? PageFailure.place(url) : url.absoluteString)"
         case .result(let result): result.title
         case .suggestion(let text): text
         case .recent(let page): page.title.isEmpty ? (page.url.host() ?? "") : page.title
@@ -89,11 +93,18 @@ struct PaletteRow: View {
         return ShortcutStore.shared.combo(for: command)
     }
 
+    /// Site and path: several pages of one site need telling apart.
+    private static func address(_ url: URL) -> String {
+        guard url.scheme?.hasPrefix("http") == true else { return url.absoluteString }
+        let path = url.path(percentEncoded: false)
+        return PageFailure.place(url) + (path == "/" ? "" : path)
+    }
+
     private var subtitle: String? {
         switch item {
         case .open(let url): url.absoluteString
         case .result(let result): result.snippet.isEmpty ? result.host : "\(result.host) — \(result.snippet)"
-        case .recent(let page): page.url.host()
+        case .recent(let page): Self.address(page.url)
         case .openPage(let page):
             page.threadTitle.map { "\($0) · \(page.url.absoluteString)" } ?? page.url.absoluteString
         case .command(let command): command.category.title
@@ -104,6 +115,13 @@ struct PaletteRow: View {
 }
 
 extension PaletteItem {
+    var isPage: Bool {
+        switch self {
+        case .open, .recent, .openPage: true
+        default: false
+        }
+    }
+
     var isRefinement: Bool {
         if case .suggestion = self { return true }
         return false

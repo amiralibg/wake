@@ -39,6 +39,15 @@ targets:
         # Sandboxed: Sparkle installs through its XPC launcher service.
         SUEnableInstallerLauncherService: true
         LSApplicationCategoryType: public.app-category.productivity
+        # macOS only offers an app as the default browser when it opens http and https.
+        # Nothing changes until you choose it (Settings ▸ General, or System Settings).
+        CFBundleURLTypes:
+          - CFBundleURLName: Web address
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes: [http, https]
+        NSCameraUsageDescription: Sites you allow, such as video calls, can use your camera.
+        NSMicrophoneUsageDescription: Sites you allow, such as video calls, can use your microphone.
+        NSLocationUsageDescription: Sites you allow, such as maps, can see where you are.
         # Offered in Finder's Open With. Alternate: Wake never takes over as the default.
         CFBundleDocumentTypes:
           - CFBundleTypeName: Web page
@@ -66,6 +75,12 @@ targets:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
         com.apple.security.files.user-selected.read-write: true
+        com.apple.security.files.downloads.read-write: true
+        com.apple.security.print: true
+        # For sites you allow (Wake asks per site, macOS once per app).
+        com.apple.security.device.camera: true
+        com.apple.security.device.audio-input: true
+        com.apple.security.personal-information.location: true
         com.apple.security.files.bookmarks.app-scope: true
         # Local files open as in other browsers: any path, with what sits next to it.
         # Read-only. macOS still asks once for Documents, Desktop and Downloads.

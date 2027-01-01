@@ -7,6 +7,7 @@ import Foundation
 /// Swift value is ever spliced into JavaScript source. See `shared/scripts/README.md`.
 enum SharedScript: String, CaseIterable {
     case linkInterceptor = "link-interceptor"
+    case linkHover = "link-hover"
     case scrollProbe = "scroll-probe"
     case pageState = "page-state"
     case scrollSync = "scroll-sync"
