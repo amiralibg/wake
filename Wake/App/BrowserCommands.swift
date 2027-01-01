@@ -20,6 +20,13 @@ struct BrowserCommands: Commands {
     }
 
     var body: some Commands {
+        // CommandsBuilder accepts at most 10 items per block in Xcode 26.6,
+        // so standard groups and custom menus are split into two builders.
+        standardMenuGroups
+        customMenus
+    }
+
+    @CommandsBuilder private var standardMenuGroups: some Commands {
         CommandGroup(after: .appInfo) {
             item(.checkForUpdates, "Check for Updates…")
                 .disabled(!AppUpdater.shared.canCheckForUpdates)
@@ -90,7 +97,9 @@ struct BrowserCommands: Commands {
                 }
             }
         }
+    }
 
+    @CommandsBuilder private var customMenus: some Commands {
         CommandMenu("Go") {
             goToColumns
             Divider()
@@ -144,7 +153,7 @@ struct BrowserCommands: Commands {
         }
     }
 
-    // The Go menu, in parts: in one piece Xcode 26's compiler gives up on its type.
+    // The Go menu, in parts, to keep its view builder shallow.
 
     @ViewBuilder private var goToColumns: some View {
         item(.commandPalette, "Command Palette")
