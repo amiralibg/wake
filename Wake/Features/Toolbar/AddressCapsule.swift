@@ -16,28 +16,66 @@ struct AddressCapsule: View {
             }
             Button(action: onActivate) {
                 HStack(spacing: 8) {
-                    Image(systemName: page?.isSecure == true ? "lock.fill" : "magnifyingglass")
+                    Image(systemName: symbol)
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 12)
                     Text(label)
                         .font(.system(size: 13))
-                        .foregroundStyle(page?.url == nil ? .secondary : .primary)
+                        .foregroundStyle(page?.address == nil ? .secondary : .primary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
-                    Text("⌘L")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                    if !isZoomed {
+                        Text("⌘L")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.horizontal, 14)
                 .frame(height: Metrics.capsuleHeight)
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            if isZoomed, let page {
+                Button(action: page.resetZoom) {
+                    Text(page.zoom, format: .percent.precision(.fractionLength(0)))
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(.primary.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 7)
+                .help("Zoomed for this site. Click for actual size (⌘0).")
+                .transition(.opacity)
+            }
         }
+        .animation(.chrome, value: page?.zoom)
         .frame(minWidth: 220, idealWidth: 400, maxWidth: 400)
         .glassSurface(Capsule(), interactive: true)
-        .help(page?.url?.absoluteString ?? "Search or enter address")
+        .help(help)
+    }
+
+    private var isZoomed: Bool {
+        guard let page, page.device == nil, page.address != nil else { return false }
+        return abs(page.zoom - 1) > 0.001
+    }
+
+    /// Plain HTTP to a site on the internet: anyone on the way can read it.
+    private var isPlainHTTP: Bool { page?.address?.scheme == "http" && !BrowserPage.isLocal(page?.address) }
+
+    private var symbol: String {
+        guard let page, page.address != nil, page.failure == nil else { return "magnifyingglass" }
+        if isPlainHTTP || page.usesTrustedCertificate { return "lock.open" }
+        return page.isSecure ? "lock.fill" : "magnifyingglass"
+    }
+
+    private var help: String {
+        guard let address = page?.address?.absoluteString else { return "Search or enter address" }
+        if page?.usesTrustedCertificate == true, page?.failure == nil { return "Certificate not trusted by your Mac · \(address)" }
+        return isPlainHTTP && page?.failure == nil ? "Not encrypted · \(address)" : address
     }
 
     private var project: DevProject? {
@@ -50,8 +88,10 @@ struct AddressCapsule: View {
     }
 
     private var label: String {
-        guard let page, page.url != nil else { return "Search or enter address" }
+        guard let page, page.address != nil else { return "Search or enter address" }
         if LearnPages.isLearnPage(page.url) { return "Getting started with Wake" }
+        // Local servers are told apart by their ports.
+        if let address = page.address, BrowserPage.isLocal(address) { return PageFailure.place(address) }
         return page.host
     }
 }

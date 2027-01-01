@@ -45,7 +45,7 @@ final class BrowserWebView: WKWebView {
         }
         add(.separator())
         let browser = BrowserModel.active
-        for command in [WakeCommand.saveMoment, .copyAddress, .findInPage, .popOut] where command.isAvailable(in: browser) {
+        for command in [WakeCommand.saveMoment, .copyAddress, .findInPage, .printPage, .popOut] where command.isAvailable(in: browser) {
             add(CommandMenuItem(command))
         }
         add(.separator())
@@ -82,7 +82,7 @@ final class CommandMenuItem: NSMenuItem {
     init(_ command: WakeCommand) {
         self.command = command
         let browser = BrowserModel.active
-        let opensSomething: Set<WakeCommand> = [.styleSite, .editTheme, .extensions, .settings]
+        let opensSomething: Set<WakeCommand> = [.styleSite, .editTheme, .extensions, .settings, .printPage]
         super.init(title: command.title(in: browser) + (opensSomething.contains(command) ? "…" : ""), action: #selector(run), keyEquivalent: "")
         target = self
         if let combo = ShortcutStore.shared.combo(for: command), combo.key.count == 1 {

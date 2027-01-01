@@ -8,6 +8,7 @@ struct GeneralSettingsSection: View {
     var body: some View {
         @Bindable var browsing = browsing
         VStack(alignment: .leading, spacing: 16) {
+            DefaultBrowserGroup()
             SettingsGroup(title: "Browsing") {
                 SettingsRow("linksOpen", detail: "⌘-click opens a column in the background; ⌥-click stays on the page.") {
                     Picker("", selection: $browsing.linksOpenInNewColumn) {
@@ -47,6 +48,7 @@ struct GeneralSettingsSection: View {
                     .fixedSize()
                 }
             }
+            DownloadsGroup()
             SiteWidthsGroup()
             UpdatesGroup()
             SettingsGroup {
@@ -68,6 +70,47 @@ struct GeneralSettingsSection: View {
                 SettingsRow(label: "Keyboard shortcuts", detail: "See and change every shortcut, and turn on column mode (⌃W).") {
                     Button("Open Shortcuts") { browser.settingsSection = .shortcuts }
                 }
+            }
+        }
+    }
+}
+
+private struct DefaultBrowserGroup: View {
+    @State private var isDefault = DefaultBrowser.isWake
+
+    var body: some View {
+        SettingsGroup {
+            SettingsRow("defaultBrowser", detail: detail) {
+                Button(isDefault ? "Wake is the default" : "Make Default") {
+                    Task {
+                        await DefaultBrowser.makeWake()
+                        isDefault = DefaultBrowser.isWake
+                    }
+                }
+                .disabled(isDefault)
+            }
+        }
+        // Changed in System Settings meanwhile.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            isDefault = DefaultBrowser.isWake
+        }
+    }
+
+    private var detail: String {
+        if isDefault { return "Links you click in other apps open in Wake." }
+        return DefaultBrowser.currentName.map { "Links you click in other apps open in \($0) now." } ?? "Open links from other apps in Wake."
+    }
+}
+
+private struct DownloadsGroup: View {
+    @State private var downloads = DownloadStore.shared
+
+    var body: some View {
+        SettingsGroup(title: "Downloads") {
+            SettingsRow("downloadsAsk") {
+                Toggle("", isOn: $downloads.asksWhereToSave)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
             }
         }
     }

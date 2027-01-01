@@ -21,6 +21,10 @@ import WebKit
 /// - `access:<onClick|thisSite|allSites>`: the first extension's site access for the
 ///   focused page
 /// - `wait:<seconds>`: pause before the next step
+/// - `thread`, `closecolumn`, `reopen`, `location` (⌘L), `do:<command>`: run that command
+/// - `type:<text>`: type in the open palette and log the list
+/// - `snap:<name>`: draw the windows to files
+/// - `state`, `downloads`: log the focused column, the downloads
 /// - `reload`: reload the focused page
 /// - `background`: start each extension's background and log errors
 /// - `probe`: log whether the test fixture's content script ran in the focused page
@@ -171,6 +175,86 @@ enum DebugLaunch {
                     ExtensionLibrary.shared.action(of: item, in: browser)?.closePopup()
                 }
             }
+        case "location":
+            browser.showPalette(target: .currentColumn)
+        case "thread":
+            browser.newThread()
+            browser.hidePalette()
+        case "closecolumn":
+            browser.trail.closeFocused()
+        case "reopen":
+            browser.trail.reopenClosed()
+        case "state":
+            // The focused column and the trail around it.
+            let page = browser.webPage
+            note("state columns=\(browser.trail.columns.count) address=\(page?.address?.absoluteString ?? "-") title=\(page?.displayTitle ?? "-") failure=\(page?.failure?.title ?? "none") back=\(page?.canGoBack ?? false) zoom=\(page?.zoom ?? 0) muted=\(page?.isMuted ?? false)")
+        case let value where value.hasPrefix("sheet:"):
+            // sheet:<button title>[|<field text>…]: logs the sheet on the window, fills its
+            // fields in order and presses the button.
+            let parts = value.dropFirst(6).split(separator: "|").map(String.init)
+            // File and print panels draw in another process: there's nothing to press.
+            if let panel = browser.window?.attachedSheet as? NSSavePanel { note("sheet: file panel"); return panel.cancel(nil) }
+            guard let sheet = browser.window?.attachedSheet, let content = sheet.contentView else { return note("sheet: none") }
+            func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+            let all = views(content)
+            let fields = all.compactMap { $0 as? NSTextField }.filter(\.isEditable)
+            note("sheet: \(all.compactMap { $0 as? NSTextField }.filter { !$0.isEditable && !$0.stringValue.isEmpty }.map(\.stringValue)) buttons=\(all.compactMap { $0 as? NSButton }.map(\.title)) fields=\(fields.count)")
+            for (field, text) in zip(fields, parts.dropFirst()) { field.stringValue = text }
+            all.compactMap { $0 as? NSButton }.first { $0.title == parts.first }?.performClick(nil)
+        case let value where value.hasPrefix("js:"):
+            // js:<statement>, without waiting for it: for calls that open a dialog.
+            _ = try? await browser.webPage?.webView.evaluateJavaScript("setTimeout(() => { \(value.dropFirst(3)) }, 0); 0")
+        case let value where value.hasPrefix("snap:"):
+            // snap:<name>: draws every open window to <container>/tmp/<name>-<n>.png, on
+            // screen or not. Glass and web pages come out blank.
+            for (index, window) in NSApp.windows.filter({ $0.isVisible && $0.frame.height > 60 }).enumerated() {
+                guard let view = window.contentView?.superview ?? window.contentView,
+                      let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                view.cacheDisplay(in: view.bounds, to: image)
+                let file = FileManager.default.temporaryDirectory.appending(path: "\(value.dropFirst(5))-\(index).png")
+                try? image.representation(using: .png, properties: [:])?.write(to: file)
+                note("snap \(file.lastPathComponent) \(Int(view.bounds.width))x\(Int(view.bounds.height))")
+            }
+        case let value where value.hasPrefix("seed:"):
+            // seed:<n>: made-up history, to time the address bar against a big one.
+            let count = Int(value.dropFirst(5)) ?? 1000
+            let sites = ["github.com", "www.youtube.com", "gitlab.example", "news.ycombinator.com", "developer.apple.com", "www.wikipedia.org"]
+            let visits = (0..<count).map { n in
+                HistoryStore.ImportedVisit(url: URL(string: "https://\(sites[n % sites.count])/topic/\(n)")!, title: "Topic \(n) on \(sites[n % sites.count])",
+                                           lastVisit: .now.addingTimeInterval(-Double(n) * 600), visitCount: n % sites.count == 0 ? 5 : 1)
+            }
+            note("seeded \(await HistoryStore.shared.importVisits(visits, source: "Seed"))")
+        case "crash":
+            // Takes the page's process down, as a crash would.
+            _ = browser.webPage?.webView.perform(NSSelectorFromString("_killWebContentProcess"))
+        case "canceldl":
+            DownloadStore.shared.running.forEach(DownloadStore.shared.remove)
+        case "trust":
+            if case .certificate(let host)? = browser.webPage?.failure?.kind { browser.webPage?.trustCertificate(of: host) }
+        case "printpdf":
+            // The same operation as ⌘P, saved to <container>/tmp/print.pdf.
+            guard let view = browser.webPage?.webView, let window = view.window else { return }
+            let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+            info.jobDisposition = .save
+            info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = FileManager.default.temporaryDirectory.appending(path: "print.pdf")
+            let operation = view.printOperation(with: info)
+            operation.view?.frame = view.bounds
+            operation.showsPrintPanel = false
+            operation.showsProgressPanel = false
+            operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        case "downloads":
+            for item in DownloadStore.shared.items.prefix(6) {
+                note("download \(item.name) \(item.state) \(item.received)/\(item.total) file=\(item.file?.path ?? "-")")
+            }
+        case let value where value.hasPrefix("do:"):
+            // do:<command>, as its menu item or ⌘K would run it.
+            WakeCommand(rawValue: String(value.dropFirst(3)))?.perform(in: browser)
+        case let value where value.hasPrefix("type:"):
+            // type:<text>, into the open palette; logs the list and how long it took.
+            debugMark = .now
+            browser.palette.query = String(value.dropFirst(5))
+            let items = browser.palette.sections.flatMap(\.items).map(\.id)
+            elapsed("typed “\(browser.palette.query)” completion=\(browser.palette.completion ?? "-") \(items.prefix(6))")
         case "reload":
             browser.webPage?.reload()
         case let value where value.hasPrefix("pagejs:"):

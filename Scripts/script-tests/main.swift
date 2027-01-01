@@ -79,7 +79,7 @@ func run() {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     let controller = configuration.userContentController
-    let base: [SharedScript] = [.linkInterceptor, .scrollProbe, .pageState, .scrollSync, .live, .passwords]
+    let base: [SharedScript] = [.linkInterceptor, .linkHover, .scrollProbe, .pageState, .scrollSync, .live, .passwords]
     controller.addUserScript(WKUserScript(source: base.map { $0.source(["channel": "wake"]) }.joined(separator: "\n"),
                                           injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
     controller.addUserScript(WKUserScript(source: SharedScript.devHooks.source(["channel": "wakeDev"]),
@@ -105,6 +105,11 @@ func run() {
     check("link-interceptor opens links in a column", link?["href"] as? String == "https://example.test/other?x=1", link as Any)
     _ = eval(view, "document.getElementById('hash').click()", world: .page)
     check("link-interceptor leaves #hash links alone", recorder.messages.filter { $0.body["type"] as? String == "openLink" }.count == 1)
+
+    _ = eval(view, "document.getElementById('link').dispatchEvent(new MouseEvent('mouseover', { bubbles: true, composed: true }))", world: .page)
+    check("link-hover reports the link under the pointer", recorder.first("wake", "hover")?["href"] as? String == "https://example.test/other?x=1", recorder.messages.map(\.body))
+    _ = eval(view, "document.getElementById('para').dispatchEvent(new MouseEvent('mouseover', { bubbles: true, composed: true }))", world: .page)
+    check("link-hover reports leaving it", recorder.messages.last { $0.body["type"] as? String == "hover" }?.body["href"] as? String == "")
 
     check("scroll-probe answers canScrollX", eval(view, "__wake.canScrollX(10, 10, 1)") as? Bool == false)
 

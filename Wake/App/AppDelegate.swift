@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MemoryPressure.start()
             Extensions.start()
             ContentBlocker.shared.start()
+            _ = DownloadStore.shared
         }
         #if BENCH
         MainActor.assumeIsolated { Benchmark.startIfRequested() }
@@ -26,22 +27,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { DebugLaunch.run() }
         }
         #endif
-        // History's one-off upkeep (e.g. giving old visits a searchable address)
-        // runs once the first window is up, rather than when History first opens.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+        // History's one-off upkeep (e.g. giving old visits a searchable address) and the
+        // address bar's index start once the first window is up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
             MainActor.assumeIsolated { _ = HistoryStore.shared }
         }
     }
 
-    /// Finder's Open With, or a file dropped on the Dock icon. At launch there may be
+    /// Links from other apps when Wake is the default browser, Finder's Open With, or
+    /// a file dropped on the Dock icon. At launch there may be
     /// no window yet, so this waits for one (and asks for one if none comes).
     func application(_ application: NSApplication, open urls: [URL]) {
-        let files = urls.filter(\.isFileURL)
-        guard !files.isEmpty else { return }
+        let urls = urls.filter { $0.isFileURL || ["http", "https"].contains($0.scheme?.lowercased()) }
+        guard !urls.isEmpty else { return }
         Task { @MainActor in
             for attempt in 0..<50 {
                 if let browser = BrowserModel.active {
-                    browser.openFiles(files)
+                    browser.openFromOutside(urls)
                     NSApp.activate(ignoringOtherApps: true)
                     return
                 }
@@ -49,6 +51,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .milliseconds(100))
             }
         }
+    }
+
+    /// Quitting stops downloads, so it asks while any are running.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let running = DownloadStore.shared.running
+        guard !running.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = running.count == 1 ? "“\(running[0].name)” is still downloading" : "\(running.count) files are still downloading"
+        alert.informativeText = "Quitting stops \(running.count == 1 ? "it" : "them")."
+        alert.addButton(withTitle: "Keep Downloading")
+        alert.addButton(withTitle: "Quit Anyway")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

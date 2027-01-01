@@ -32,6 +32,7 @@ On WebKit, Wake's own scripts run in an isolated content world (`WKContentWorld.
 | File | World | Channel |
 |---|---|---|
 | `link-interceptor.js`, `scroll-probe.js`, `page-state.js`, `scroll-sync.js`, `live.js` | Wake | `wake` |
+| `link-hover.js` (macOS only so far) | Wake | `wake` |
 | `moment-capture.js`, `moment-restore.js`, `visible-text.js`, `favicon.js`, `find-count.js` | Wake | — |
 | `popout-picker.js` | Wake | `wake` |
 | `passwords.js` | Wake | `wake` |

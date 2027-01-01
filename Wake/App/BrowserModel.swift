@@ -65,6 +65,8 @@ final class BrowserModel {
     var isColumnModeActive = false
     /// The list of every column in the thread, from the toolbar's +N or ⇧⌘A.
     var isColumnListOpen = false
+    /// The downloads list, from its toolbar button or ⌥⌘L.
+    var isDownloadsOpen = false
     /// The thread switcher under the thread island; `threadSwitcherResolves` opens it
     /// straight on the "what did you find out?" form.
     var isThreadSwitcherOpen = false
@@ -130,6 +132,7 @@ final class BrowserModel {
             : nil
         thread = resumable.map(BrowserThread.init(record:)) ?? BrowserThread()
         palette.recents = { [weak self] in self?.recents ?? [] }
+        palette.history = { HistoryStore.shared.matches(for: $0) }
         palette.openPages = { [weak self] in self?.openPages ?? [] }
         palette.isAvailable = { [weak self] in $0.isAvailable(in: self) }
         activate(thread)
@@ -204,6 +207,32 @@ final class BrowserModel {
         for file in files { trail.open(file) }
     }
 
+    /// Links and files from other apps: whatever covers the pages steps aside.
+    func openFromOutside(_ urls: [URL]) {
+        if isSettingsOpen { hideSettings() }
+        if isMomentsOpen { hideMoments() }
+        apps.dismiss()
+        openFiles(urls)
+    }
+
+    /// In Zen the toolbar comes in first: the list hangs from it.
+    func toggleDownloads() {
+        if isZen { revealZenChrome() }
+        isDownloadsOpen.toggle()
+    }
+
+    /// A download started or finished. In Zen nothing would show it, so the toolbar
+    /// looks in for a moment.
+    func glanceAtToolbar() {
+        guard isZen, !isChromeRevealed else { return }
+        revealZenChrome()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard let self, !self.isDownloadsOpen else { return }
+            withAnimation(.chrome) { self.isChromeRevealed = false }
+        }
+    }
+
     /// In Zen the toolbar comes in first: the list hangs from it.
     func toggleColumnList() {
         if isZen { revealZenChrome() }
@@ -268,6 +297,7 @@ final class BrowserModel {
             palette.reset()
             palette.target = .currentColumn
             palette.showsRecentsWhenEmpty = true
+            if let url = page?.address, !LearnPages.isLearnPage(url), url.scheme != "about" { palette.prefill(url) }
             isPaletteOpen = true
             if isZen { isChromeRevealed = false }
         }
@@ -908,6 +938,7 @@ final class BrowserModel {
         let trail = thread.trail
         trail.didCreatePage = { [weak self] page in
             page.onDidFinish = { page in self?.remember(page) }
+            page.onVisit = { HistoryStore.shared.recordVisit(url: $0, title: $1) }
         }
         trail.onChange = { [weak self, weak thread] in
             guard let self, let thread else { return }
@@ -930,7 +961,6 @@ final class BrowserModel {
             page.isRestoring = false
             return
         }
-        guard let url = page.url, url.scheme?.hasPrefix("http") == true else { return }
-        HistoryStore.shared.recordVisit(url: url, title: page.title)
+        page.noteVisit()
     }
 }

@@ -19,6 +19,7 @@ final class HistoryStore {
 
     private init() {
         repairPlusEncodedQueries()
+        loadIndex()
         Task { await fillMissingAddresses() }
     }
 
@@ -81,6 +82,7 @@ final class HistoryStore {
         } else {
             context.insert(VisitRecord(url: url, title: title))
         }
+        index.visit(url, title: title)
         let settings = BrowsingSettings.shared
         let custom = settings.searchEngine == .custom && SearchEngine.isValidTemplate(settings.customSearchTemplate) ? settings.customSearchTemplate : nil
         if let match = SearchQuery.match(url, customTemplate: custom) {
@@ -126,6 +128,26 @@ final class HistoryStore {
         return (try? context.fetch(descriptor)) ?? []
     }
 
+    /// Pages for what's typed in the address bar. Empty for the moment after launch
+    /// before the index is read.
+    func matches(for text: String) -> HistoryMatches { index.matches(for: text) }
+
+    func hasVisited(_ host: String) -> Bool { index.hosts.contains(host) }
+
+    @ObservationIgnored private var index = HistoryIndex()
+    @ObservationIgnored private var indexTask: Task<Void, Never>?
+
+    /// Visits made while it loads are in the store by then, or wait for the next load:
+    /// a page you've only just opened is in "Open pages" anyway.
+    private func loadIndex() {
+        indexTask?.cancel()
+        let container = ThreadStore.shared.container
+        indexTask = Task { [weak self] in
+            let loaded = await HistoryIndex.load(from: container)
+            if !Task.isCancelled { self?.index = loaded }
+        }
+    }
+
     func searches(matching text: String, limit: Int) -> [SearchRecord] {
         let text = text.trimmingCharacters(in: .whitespaces)
         var descriptor = text.isEmpty
@@ -166,6 +188,7 @@ final class HistoryStore {
     // MARK: Removing
 
     func delete(_ visit: VisitRecord) {
+        index.remove(visit.url)
         context.delete(visit)
         save()
     }
@@ -180,6 +203,8 @@ final class HistoryStore {
         try? context.delete(model: VisitRecord.self)
         try? context.delete(model: SearchRecord.self)
         save()
+        index = HistoryIndex()
+        loadIndex()
     }
 
     func clearSearches() {
@@ -230,6 +255,7 @@ final class HistoryStore {
             }
         }
         save()
+        loadIndex()
         return added
     }
 

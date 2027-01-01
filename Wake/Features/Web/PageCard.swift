@@ -16,7 +16,7 @@ struct PageCard: View {
         PageWebView(page: page, cornerRadius: radius) { inCorner in
             withAnimation(.hover) { showsClose = inCorner }
         }
-            .overlay { if let failure = page.failure { PageFailureView(message: failure, page: page) } }
+            .overlay { if let failure = page.failure { PageFailureView(failure: failure, page: page).clipShape(.rect(cornerRadius: radius, style: .continuous)) } }
             .overlay(alignment: .top) {
                 LoadingLine(progress: page.progress, isLoading: page.isLoading)
                     .padding(.horizontal, radius)
@@ -28,6 +28,7 @@ struct PageCard: View {
                         .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
             }
+            .overlay(alignment: .bottomLeading) { LinkAddress(url: page.hoveredLink).padding(max(8, radius * 0.5)) }
             // The shadow is cast by a plain shape behind the card, not by the card:
             // shadowing the live web view makes Core Animation re-render the shadow
             // offscreen every time the page's pixels change (every scroll frame).
@@ -109,26 +110,100 @@ private struct LoadingLine: View {
     }
 }
 
+/// Where the link under the pointer goes, in the page's bottom corner. It waits a
+/// moment first, so crossing a page full of links shows nothing.
+private struct LinkAddress: View {
+    let url: URL?
+    @State private var shown: URL?
+
+    var body: some View {
+        ZStack {
+            if let shown {
+                text(for: shown)
+                    .font(.system(size: 11.5))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.6), in: Capsule())
+                    .glassSurface(Capsule(), vibrantContent: false)
+                    .frame(maxWidth: 480, alignment: .leading)
+                    .transition(.opacity)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .animation(.easeOut(duration: 0.12), value: shown == nil)
+        .task(id: url) {
+            guard let url else {
+                // Moving between two links close together keeps it up.
+                try? await Task.sleep(for: .milliseconds(120))
+                if !Task.isCancelled { shown = nil }
+                return
+            }
+            if shown == nil { try? await Task.sleep(for: .milliseconds(350)) }
+            if !Task.isCancelled { shown = url }
+        }
+    }
+
+    /// The site stands out from the rest: it's the part that says where you'd end up.
+    private func text(for url: URL) -> Text {
+        guard url.scheme?.hasPrefix("http") == true, let host = url.host() else {
+            return Text(url.absoluteString.removingPercentEncoding ?? url.absoluteString).foregroundStyle(.secondary)
+        }
+        let place = PageFailure.place(url)
+        let whole = url.absoluteString
+        let rest = whole.range(of: host).map { String(whole[$0.upperBound...]) } ?? ""
+        let port = url.port.map { ":\($0)" } ?? ""
+        let path = rest.hasPrefix(port) ? String(rest.dropFirst(port.count)) : rest
+        let readable = path == "/" ? "" : path.removingPercentEncoding ?? path
+        return Text(place).fontWeight(.medium) + Text(readable).foregroundStyle(.secondary)
+    }
+}
+
 private struct PageFailureView: View {
-    let message: String
+    let failure: PageFailure
     let page: BrowserPage
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle")
+            Image(systemName: failure.symbol)
                 .font(.system(size: 28, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("This page couldn't load")
+                .padding(.bottom, 2)
+            Text(failure.title)
                 .font(.headline)
-            Text(message)
+                .multilineTextAlignment(.center)
+            Text(failure.detail)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
-            Button("Try Again", action: page.reload)
-                .controlSize(.large)
+            HStack(spacing: 8) {
+                if page.canDismissFailure {
+                    Button("Back to Page", action: page.dismissFailure)
+                }
+                Button("Try Again", action: page.reload)
+                    .buttonStyle(.borderedProminent)
+            }
+            .controlSize(.large)
+            .padding(.top, 6)
+            if case .certificate(let host) = failure.kind {
+                Button("Continue anyway") { page.trustCertificate(of: host) }
+                    .buttonStyle(.plain)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .underline()
+                    .help("Trusts this one certificate until you quit Wake")
+            }
         }
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
+        .task(id: failure.kind) {
+            guard failure.kind == .offline else { return }
+            await Connection.backOnline(patience: .seconds(5 * pow(2, Double(min(page.offlineRetries, 6)))))
+            if !Task.isCancelled { page.retryAfterOffline() }
+        }
     }
 }

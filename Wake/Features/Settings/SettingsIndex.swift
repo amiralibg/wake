@@ -32,6 +32,12 @@ extension SettingsEntry {
 
     private static let settings: [SettingsEntry] = [
         // General
+        SettingsEntry(id: "defaultBrowser", section: .general, label: "Default browser",
+                      detail: "Links you click in other apps open in Wake.",
+                      keywords: ["default", "make default", "links", "mail", "open links"]),
+        SettingsEntry(id: "downloadsAsk", section: .general, group: "Downloads", label: "Ask where to save each file",
+                      detail: "Off, files go to your Downloads folder.",
+                      keywords: ["download", "downloads", "folder", "location", "save"]),
         SettingsEntry(id: "linksOpen", section: .general, group: "Browsing", label: "Clicked links open",
                       detail: "⌘-click opens a column in the background; ⌥-click stays on the page.",
                       keywords: ["new column", "same page", "tabs", "target", "background"]),
@@ -178,6 +184,9 @@ extension SettingsEntry {
                       keywords: ["ad blocker", "adblock", "ublock", "content blocker", "trackers", "easylist", "privacy", "performance"]),
         SettingsEntry(id: "blockAllowed", section: .privacy, group: "Blocking", label: "Sites where ads are allowed",
                       keywords: ["whitelist", "allowlist", "exceptions", "disable blocking"]),
+        SettingsEntry(id: "sitePermissions", section: .privacy, group: "Site permissions", label: "What sites may do",
+                      detail: "Camera, microphone, location and opening other apps, where you asked Wake to remember.",
+                      keywords: ["camera", "microphone", "location", "permissions", "allow", "deny", "block"]),
         SettingsEntry(id: "importBrowser", section: .privacy, group: "Bring your data", label: "Import from another browser",
                       detail: "History, searches, cookies and site storage from Chrome, Arc, Dia, Brave, Edge, Firefox, Zen, Safari and more.",
                       keywords: ["migrate", "chrome", "arc", "firefox", "safari", "zen", "brave", "edge", "cookies"]),

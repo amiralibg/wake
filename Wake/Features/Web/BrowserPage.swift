@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Observation
 import WebKit
 
@@ -20,7 +21,26 @@ final class BrowserPage: NSObject, Identifiable {
     private(set) var canGoForward = false
     private(set) var isSecure = false
     private(set) var faviconURL: URL?
-    private(set) var failure: String?
+    private(set) var failure: PageFailure?
+    /// The address that failed. WebKit forgets it, but it's still where you were going.
+    private(set) var failedURL: URL?
+    /// The address of the link under the pointer.
+    private(set) var hoveredLink: URL?
+    private(set) var isMuted = false
+    /// JavaScript dialogs since this document loaded, and whether you've had enough.
+    @ObservationIgnored var dialogCount = 0
+    @ObservationIgnored var areDialogsBlocked = false
+    @ObservationIgnored private var crashes: [Date] = []
+    /// Opened by `window.open()` without an address.
+    @ObservationIgnored var wasOpenedBlank = false
+    /// A question about opening another app is up: a page can ask one at a time.
+    @ObservationIgnored private var isAskingToOpenApp = false
+    /// "Don't Allow" answers since this document loaded; after two it isn't asked about.
+    @ObservationIgnored var refusals = 0
+    /// Automatic reloads after "offline" that failed again, for waiting longer each time.
+    @ObservationIgnored private(set) var offlineRetries = 0
+    /// The certificate each host last showed.
+    @ObservationIgnored private var shownCertificates: [String: Data] = [:]
     /// Reported by the page: audio or video is playing.
     private(set) var isPlayingMedia = false
     /// Reported by the page: a form has input that hasn't been submitted.
@@ -84,6 +104,10 @@ final class BrowserPage: NSObject, Identifiable {
 
     /// Called after each committed main-frame load finishes.
     @ObservationIgnored var onDidFinish: ((BrowserPage) -> Void)?
+    /// You're at a new address and it has had a moment to get its title: one for History.
+    @ObservationIgnored var onVisit: ((URL, String) -> Void)?
+    @ObservationIgnored private var visitTask: Task<Void, Never>?
+    @ObservationIgnored private var visitedPath: String?
     /// Set while a restored column loads its saved page: bringing a thread back isn't
     /// a new visit, so History skips that first load.
     @ObservationIgnored var isRestoring = false
@@ -127,19 +151,22 @@ final class BrowserPage: NSObject, Identifiable {
 
     var displayTitle: String {
         if isDevTools { return "DevTools · \(inspectedPage?.host ?? "")" }
-        let address = url ?? requestedURL
-        let base = !title.isEmpty ? title : (address?.isFileURL == true ? address?.lastPathComponent : address?.host()) ?? "New page"
+        let base = failure == nil && !title.isEmpty ? title : (address?.isFileURL == true ? address?.lastPathComponent : address?.host()) ?? "New page"
         return device.map { "\($0.preset.name) · \(base)" } ?? base
     }
 
     var host: String {
+        let url = address
         if url?.isFileURL == true { return url?.lastPathComponent ?? "" }
         guard let host = url?.host() else { return url?.absoluteString ?? "" }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
+    /// Where the column is, or was trying to go: what the address bar shows.
+    var address: URL? { failedURL ?? url ?? requestedURL }
+
     func load(_ url: URL) {
-        failure = nil
+        clearFailure()
         requestedURL = url
         if url.isFileURL {
             // WebKit refuses `load(_:)` for file URLs ("outside the sandbox"): the web
@@ -158,16 +185,77 @@ final class BrowserPage: NSObject, Identifiable {
 
     /// A page that can't load at all, e.g. one from an extension that was removed.
     func showFailure(_ message: String) {
-        failure = message
+        failure = PageFailure(title: "This page couldn't load", detail: message)
+    }
+
+    private func clearFailure() {
+        failure = nil
+        failedURL = nil
     }
 
     func reload() {
-        // After a failed local load there's no document for WebKit to reload.
-        if failure != nil, let requestedURL, requestedURL.isFileURL {
-            load(requestedURL)
+        // After a failed load there's no document for WebKit to reload, or it's the
+        // one from before.
+        if failure != nil, let target = failedURL ?? requestedURL {
+            load(target)
         } else {
             webView.reload()
         }
+    }
+
+    /// Whether there's a document under the failure to go back to.
+    var canDismissFailure: Bool { webView.backForwardList.currentItem != nil }
+
+    func dismissFailure() { clearFailure() }
+
+    /// "Continue Anyway": trusts this very certificate for the host until Wake quits.
+    /// Another one (on another network, say) is a new question.
+    func trustCertificate(of host: String) {
+        if let shown = shownCertificates[host] { Self.trustedCertificates[host, default: []].insert(shown) }
+        reload()
+    }
+
+    /// The page's certificate was accepted by you, not by macOS.
+    var usesTrustedCertificate: Bool {
+        url?.scheme == "https" && (url?.host()).map { Self.trustedCertificates[$0] != nil } ?? false
+    }
+
+    /// Several for one host: local servers on different ports each have their own.
+    private static var trustedCertificates: [String: Set<Data>] = [:]
+
+    private static func fingerprint(of trust: SecTrust) -> Data? {
+        (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first.map { Data(SHA256.hash(data: SecCertificateCopyData($0) as Data)) }
+    }
+
+    /// The Mac is online again, or may be: try the page.
+    func retryAfterOffline() {
+        offlineRetries += 1
+        reload()
+    }
+
+    /// Back and forward history and scroll position, to hand to `resume(_:at:)`.
+    /// nil where it can't be used again: local files need read access granted anew.
+    var interactionState: Any? {
+        guard let url, url.scheme?.hasPrefix("http") == true else { return nil }
+        return webView.interactionState
+    }
+
+    /// Loads the page as it was left, history and all.
+    func resume(_ state: Any, at url: URL) {
+        clearFailure()
+        requestedURL = url
+        webView.interactionState = state
+    }
+
+    /// The navigation turned into a download or another app's link. A column opened
+    /// just for it has nothing to show, so it goes, without a trace in Reopen Closed.
+    ///
+    /// A pop-up opened blank is different: its opener may have written a page into it,
+    /// which WebKit doesn't count as one.
+    func closeIfEmpty() {
+        guard failure == nil, !wasOpenedBlank, webView.backForwardList.currentItem == nil, let onClose else { return }
+        isEphemeral = true
+        onClose()
     }
 
     /// The document's vertical scroll position, or nil if it can't be read.
@@ -217,6 +305,7 @@ final class BrowserPage: NSObject, Identifiable {
         guard !isClosed else { return }
         isClosed = true
         hideTask?.cancel()
+        visitTask?.cancel()
         PasswordAutofill.shared.pageClosed(self)
         observations.forEach { $0.invalidate() }
         observations = []
@@ -242,9 +331,26 @@ final class BrowserPage: NSObject, Identifiable {
     /// Page zoom (⌘+ / ⌘−), like Safari's: text and layout scale together.
     private(set) var zoom: CGFloat = 1
 
-    func zoomIn() { setZoom(Self.zoomSteps.first { $0 > zoom + 0.001 } ?? zoom) }
-    func zoomOut() { setZoom(Self.zoomSteps.last { $0 < zoom - 0.001 } ?? zoom) }
-    func resetZoom() { setZoom(1) }
+    func zoomIn() { chooseZoom(Self.zoomSteps.first { $0 > zoom + 0.001 } ?? zoom) }
+    func zoomOut() { chooseZoom(Self.zoomSteps.last { $0 < zoom - 0.001 } ?? zoom) }
+    func resetZoom() { chooseZoom(1) }
+
+    /// Your choice, so the site keeps it: here, in its other columns and next time.
+    private func chooseZoom(_ value: CGFloat) {
+        setZoom(value)
+        guard device == nil, let site = SiteZoom.site(of: url) else { return }
+        SiteZoom.remember(value, for: site)
+        for page in BrowserModel.everyPage where page !== self && page.device == nil && SiteZoom.site(of: page.url) == site {
+            page.setZoom(value)
+        }
+    }
+
+    /// A new document: the zoom its site had last time.
+    private func applySiteZoom() {
+        guard !isDevTools, device == nil else { return }
+        let value = SiteZoom.zoom(for: url)
+        if abs(value - zoom) > 0.001 { setZoom(value) }
+    }
 
     /// A device preview sets its own zoom to fit the device in the column, so it
     /// isn't touched by the page zoom commands.
@@ -252,6 +358,18 @@ final class BrowserPage: NSObject, Identifiable {
         zoom = value
         webView.pageZoom = value
         Extensions.pageChanged(self, .zoom)
+    }
+
+    // MARK: Sound
+
+    /// Limitation: WebKit has no public way to mute a page. `_setPageMuted:` is what
+    /// Safari's own tab mute uses (1 = audio); without it the command does nothing.
+    func setMuted(_ muted: Bool) {
+        let selector = NSSelectorFromString("_setPageMuted:")
+        guard webView.responds(to: selector), let method = webView.method(for: selector) else { return }
+        typealias SetPageMuted = @convention(c) (AnyObject, Selector, UInt) -> Void
+        unsafeBitCast(method, to: SetPageMuted.self)(webView, selector, muted ? 1 : 0)
+        isMuted = muted
     }
 
     /// Asks the page whether a horizontal scroll at `point` (in web view coordinates)
@@ -276,6 +394,8 @@ final class BrowserPage: NSObject, Identifiable {
             isPlayingMedia = message["playing"] as? Bool ?? false
             if wasPlaying != isPlayingMedia { Extensions.pageChanged(self, .audio) }
             hasUnsavedInput = message["unsaved"] as? Bool ?? false
+        case "hover":
+            hoveredLink = (message["href"] as? String).flatMap(URL.init(string:))
         case "popOutPick":
             isPickingPopOut = false
             guard let url, let selector = message["selector"] as? String else { return }
@@ -336,7 +456,7 @@ final class BrowserPage: NSObject, Identifiable {
         session?.receive(message)
     }
 
-    static func isLocal(_ url: URL?) -> Bool {
+    nonisolated static func isLocal(_ url: URL?) -> Bool {
         guard let host = url?.host()?.lowercased() else { return false }
         return ["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"].contains(host)
             || host.hasSuffix(".localhost") || host.hasSuffix(".local") || host.hasSuffix(".test")
@@ -412,6 +532,7 @@ final class BrowserPage: NSObject, Identifiable {
             webView.observe(\.url, options: [.initial, .new]) { [weak self] view, _ in
                 MainActor.assumeIsolated {
                     self?.url = view.url
+                    self?.noteInPageNavigation()
                     self?.onStateChange?()
                     if let self {
                         Extensions.pageChanged(self, .url)
@@ -450,6 +571,27 @@ final class BrowserPage: NSObject, Identifiable {
         ]
     }
 
+    /// Counts the address as visited once it has settled. Titles often arrive after the
+    /// load ends, and a page you only passed through isn't worth keeping.
+    func noteVisit() {
+        guard let url, url.scheme?.hasPrefix("http") == true else { return }
+        visitedPath = url.path()
+        visitTask?.cancel()
+        visitTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self, self.url == url, self.failure == nil else { return }
+            self.onVisit?(url, self.webView.title ?? "")
+        }
+    }
+
+    /// Single-page apps change the address without loading anything, so WebKit never
+    /// reports a finished load. Only a new path counts: maps and filters rewrite the
+    /// query as you use them.
+    private func noteInPageNavigation() {
+        guard !isRestoring, !webView.isLoading, let url, let visitedPath, url.path() != visitedPath else { return }
+        noteVisit()
+    }
+
     fileprivate func resolveFavicon() async {
         let href = try? await webView.evaluateJavaScript(SharedScript.favicon.source(), in: nil, contentWorld: WebScripts.world) as? String
         faviconURL = href.flatMap(URL.init(string:))
@@ -457,16 +599,18 @@ final class BrowserPage: NSObject, Identifiable {
 
     fileprivate func fail(_ error: Error) {
         let nsError = error as NSError
-        guard nsError.code != NSURLErrorCancelled else { return }
+        guard nsError.code != NSURLErrorCancelled, nsError.code != NSUserCancelledError else { return }
         // WebKit reports "Frame load interrupted" (102) when a navigation becomes a
         // download, and "Plug-in handled load" (204) when its media player shows a
         // video or audio file itself. Neither is a failure.
         guard !(nsError.domain == "WebKitErrorDomain" && [102, 204].contains(nsError.code)) else { return }
-        failure = nsError.localizedDescription
+        let target = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? requestedURL
+        failedURL = target
+        failure = PageFailure(nsError, url: target)
     }
 
     /// A website can't open local files, however it asks; a local page can.
-    fileprivate func mayOpen(_ url: URL) -> Bool {
+    func mayOpen(_ url: URL) -> Bool {
         !url.isFileURL || webView.url?.isFileURL == true
     }
 }
@@ -481,14 +625,101 @@ extension BrowserPage: WKNavigationDelegate {
         guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return (.allow, preferences) }
         if action.navigationType == .linkActivated, !mayOpen(url) { return (.cancel, preferences) }
         if ["http", "https", "about", "blob", "data", "file", "webkit-extension", LearnPages.scheme].contains(scheme) {
+            // `<a download>`, and links a page's script saves (blob:, data:).
+            if action.shouldPerformDownload { return (.download, preferences) }
             if interceptsAsColumn(action, url: url) { return (.cancel, preferences) }
             // Before the document loads, so developer hooks are in place from its start.
             if action.targetFrame?.isMainFrame != false { updateDeveloperMode(for: url) }
             return (.allow, preferences)
         }
         // mailto:, facetime:, app deep links… belong to other apps.
-        NSWorkspace.shared.open(url)
+        let site = Self.site(of: action.sourceFrame.securityOrigin)
+        let wasClicked = action.navigationType == .linkActivated && Self.isByHand(action)
+        Task {
+            await openInAnotherApp(url, scheme: scheme, from: site, wasClicked: wasClicked)
+            closeIfEmpty()
+        }
         return (.cancel, preferences)
+    }
+
+    /// Whether a person did it. A script's `link.click()` also counts as an activated
+    /// link; WebKit knows the difference but only says so privately. Without an answer
+    /// it's taken for a script, which means Wake asks.
+    private static func isByHand(_ action: WKNavigationAction) -> Bool {
+        guard action.responds(to: NSSelectorFromString("_isUserInitiated")) else { return false }
+        return action.value(forKey: "_isUserInitiated") as? Bool ?? false
+    }
+
+    /// A click on a mail or phone link just opens it. Anything else asks first, or any
+    /// page could start any app on the Mac.
+    private func openInAnotherApp(_ url: URL, scheme: String, from site: String, wasClicked: Bool) async {
+        // The page's scripts go on while a sheet is up and could pile up dozens.
+        // A link you clicked yourself is never ignored because of what the page did.
+        guard !isAskingToOpenApp, wasClicked || (!areDialogsBlocked && refusals < 2) else { return }
+        isAskingToOpenApp = true
+        defer { isAskingToOpenApp = false }
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else {
+            if wasClicked, let window = webView.window {
+                _ = await PageDialogs.ask("No app opens \(scheme): links", detail: "The app this link is for isn't on this Mac.", in: window)
+            }
+            return
+        }
+        let everyday = ["mailto", "tel", "sms", "facetime", "facetime-audio"]
+        if !(wasClicked && everyday.contains(scheme)) {
+            let name = FileManager.default.displayName(atPath: app.path).replacing(".app", with: "")
+            let asker = site.isEmpty ? "This page" : site
+            let answer = await PageDialogs.permission(
+                for: [.app(scheme: scheme)], title: "Open \(name)?", detail: "\(asker) wants to open a link in \(name).",
+                confirm: "Open", on: site, in: webView.window
+            )
+            if answer == .refusedNow { refusals += 1 }
+            guard answer == .allowed else { return }
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    // MARK: Downloads
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        DownloadStore.shared.begin(download, from: webView.window)
+        closeIfEmpty()
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        DownloadStore.shared.begin(download, from: webView.window)
+        closeIfEmpty()
+    }
+
+    /// "Download Linked File" and "Download Image" in the page's right-click menu.
+    /// WebKit SPI: there's no public callback, and without this they do nothing.
+    @objc(_webView:contextMenuDidCreateDownload:)
+    func contextMenuDidCreate(_ webView: WKWebView, download: WKDownload) {
+        DownloadStore.shared.begin(download, from: webView.window)
+    }
+
+    // MARK: Signing in and certificates
+
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let space = challenge.protectionSpace
+        switch space.authenticationMethod {
+        case NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM:
+            // Default handling answers with the last credentials used, right or wrong. After
+            // a failure that repeats the same request forever, so it's only for the first try.
+            guard let window = webView.window else {
+                return (challenge.previousFailureCount == 0 ? .performDefaultHandling : .rejectProtectionSpace, nil)
+            }
+            // Cancelled: the site's own "401" page shows, as in other browsers.
+            guard let credential = await PageDialogs.askForSignIn(challenge, in: window) else { return (.rejectProtectionSpace, nil) }
+            return (.useCredential, credential)
+        case NSURLAuthenticationMethodServerTrust:
+            guard let trust = space.serverTrust else { return (.performDefaultHandling, nil) }
+            let shown = Self.fingerprint(of: trust)
+            shownCertificates[space.host] = shown
+            guard let shown, Self.trustedCertificates[space.host]?.contains(shown) == true else { return (.performDefaultHandling, nil) }
+            return (.useCredential, URLCredential(trust: trust))
+        default:
+            return (.performDefaultHandling, nil)
+        }
     }
 
     /// Backstop for link clicks the injected script didn't see (links in iframes that
@@ -514,14 +745,25 @@ extension BrowserPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        failure = nil
-        faviconURL = nil
+        clearFailure()
+        hoveredLink = nil
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         // An extension package (AMO's "Download file", a .crx link): install, don't download.
         if response.isForMainFrame, Extensions.isPackageResponse(response.response), let url = response.response.url {
             Extensions.installFromWeb(url)
+            return .cancel
+        }
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        if !response.canShowMIMEType || disposition.hasPrefix("attachment") {
+            // "404" for a file is an answer, not the file.
+            let status = (response.response as? HTTPURLResponse)?.statusCode ?? 200
+            guard status >= 400 else { return .download }
+            if response.isForMainFrame {
+                failedURL = response.response.url
+                failure = PageFailure(title: "The file isn't there", detail: "\(response.response.url.map(PageFailure.place) ?? "The site") answered with an error (\(status)).")
+            }
             return .cancel
         }
         if response.isForMainFrame {
@@ -534,6 +776,11 @@ extension BrowserPage: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         // A new document: whatever the old one was playing or holding is gone.
+        faviconURL = nil
+        dialogCount = 0
+        refusals = 0
+        areDialogsBlocked = false
+        applySiteZoom()
         isPlayingMedia = false
         hasUnsavedInput = false
         isInspectingComponents = false
@@ -572,6 +819,7 @@ extension BrowserPage: WKNavigationDelegate {
             }
         }
         Task { await resolveFavicon() }
+        offlineRetries = 0
         session?.documentFinished()
         onDidFinish?(self)
     }
@@ -585,29 +833,15 @@ extension BrowserPage: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.reload()
-    }
-}
-
-extension BrowserPage: WKUIDelegate {
-    /// `target=_blank` and `window.open` become a new column. WebKit loads the request
-    /// into the returned web view itself.
-    func webView(
-        _ webView: WKWebView,
-        createWebViewWith configuration: WKWebViewConfiguration,
-        for action: WKNavigationAction,
-        windowFeatures: WKWindowFeatures
-    ) -> WKWebView? {
-        guard action.targetFrame == nil else { return nil }
-        // A new web view has no read access: local files go through `load(_:)` instead.
-        if let url = action.request.url, url.isFileURL {
-            if mayOpen(url) { onOpenLink?(url, false) }
-            return nil
+        // Once is bad luck. A page that takes its process down every time would
+        // otherwise reload and crash forever.
+        crashes = crashes.filter { $0.timeIntervalSinceNow > -60 } + [.now]
+        if crashes.count < 3 {
+            webView.reload()
+        } else {
+            crashes = []
+            failedURL = url
+            failure = PageFailure(title: "This page keeps crashing", detail: "It stopped three times in a minute. An extension or a heavy page can do this.")
         }
-        return onOpenPopup?(configuration)
-    }
-
-    func webViewDidClose(_ webView: WKWebView) {
-        onClose?()
     }
 }

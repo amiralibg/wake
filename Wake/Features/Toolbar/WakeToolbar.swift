@@ -33,12 +33,15 @@ struct WakeToolbar: View {
                         .modifier(IslandShadow(isOn: isFloating))
                         .transition(.scale(scale: 0.9, anchor: .trailing).combined(with: .opacity))
                 }
+                DownloadsCapsule()
+                    .modifier(IslandShadow(isOn: isFloating))
                 ExtensionsCapsule()
                     .modifier(IslandShadow(isOn: isFloating))
                 ActionsCapsule()
                     .modifier(IslandShadow(isOn: isFloating))
             }
             .animation(.chrome, value: browser.webPage?.isDeveloperMode)
+            .animation(.chrome, value: showsDownloads)
         }
         .padding(.horizontal, Metrics.toolbarPadding)
         .frame(height: Metrics.toolbarHeight)
@@ -46,6 +49,10 @@ struct WakeToolbar: View {
         .background {
             if !isFloating { WindowDragArea() }
         }
+    }
+
+    private var showsDownloads: Bool {
+        !DownloadStore.shared.running.isEmpty || DownloadStore.shared.hasNews || browser.isDownloadsOpen
     }
 
     /// The system draws the traffic lights; in Zen we sit a glass island behind them.

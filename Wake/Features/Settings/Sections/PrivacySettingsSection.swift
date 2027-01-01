@@ -25,6 +25,7 @@ struct PrivacySettingsSection: View {
                 }
             }
             BlockingGroup()
+            PermissionsGroup()
             dataGroup
         }
     }
@@ -66,6 +67,34 @@ struct PrivacySettingsSection: View {
         case .websiteData:
             WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
                 done.insert(.websiteData)
+            }
+        }
+    }
+}
+
+/// The camera, microphone, location and app-link answers Wake remembers.
+private struct PermissionsGroup: View {
+    @State private var permissions = SitePermissions.shared
+
+    var body: some View {
+        SettingsGroup(title: "Site permissions") {
+            SettingsRow("sitePermissions", detail: permissions.rules.isEmpty ? "None remembered. Sites ask each time they want your camera, microphone or location, or to open another app." : nil) {
+                EmptyView()
+            }
+            ForEach(permissions.rules) { rule in
+                HStack(spacing: 8) {
+                    Text(rule.site).font(.system(size: 13)).lineLimit(1)
+                    Text("\(rule.kind.label) · \(rule.isAllowed ? "Allowed" : "Not allowed")")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Forget") { permissions.forget(rule) }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 12))
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 32)
             }
         }
     }

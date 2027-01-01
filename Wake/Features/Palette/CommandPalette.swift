@@ -24,12 +24,16 @@ struct CommandPalette: View {
         .task {
             await Task.yield()
             isFieldFocused = true
+            // ⌘L fills in the page's address: selected, so typing replaces it.
+            guard !model.query.isEmpty else { return }
+            await Task.yield()
+            NSApp.keyWindow?.firstResponder.flatMap { $0 as? NSTextView }?.selectAll(nil)
         }
         .onKeyPress(.upArrow) { model.moveSelection(by: -1); return .handled }
         .onKeyPress(.downArrow) { model.moveSelection(by: 1); return .handled }
         .onKeyPress(.escape) { onDismiss(); return .handled }
         .onKeyPress(.tab) {
-            if case .suggestion(let text) = model.selectedItem { model.query = text }
+            model.completeSelection()
             return .handled
         }
     }
@@ -44,6 +48,19 @@ struct CommandPalette: View {
                 .font(.system(size: 18))
                 .focused($isFieldFocused)
                 .onSubmit { if let item = model.selectedItem { onChoose(item) } }
+                .overlay(alignment: .leading) {
+                    // The rest of a site's address, after an invisible copy of what's typed.
+                    if let completion = model.completion {
+                        HStack(spacing: 0) {
+                            Text(model.query).opacity(0)
+                            Text(completion).foregroundStyle(.tertiary)
+                        }
+                        .font(.system(size: 18))
+                        .lineLimit(1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
             if model.isSearching {
                 ProgressView().controlSize(.small)
             }

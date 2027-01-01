@@ -128,7 +128,7 @@ final class TrailModel {
         // DevTools and previews belonging to this page go with it.
         let companions = columns.filter { isCompanion($0, of: page) }
         if !page.isEphemeral, let url = page.url ?? page.requestedURL {
-            recentlyClosed.append(ClosedColumn(url: url, index: index, widthFraction: customWidths[page.id]))
+            recentlyClosed.append(ClosedColumn(url: url, index: index, widthFraction: customWidths[page.id], state: page.interactionState))
             if recentlyClosed.count > 20 { recentlyClosed.removeFirst() }
         }
         withAnimation(.trail) {
@@ -164,7 +164,7 @@ final class TrailModel {
             if snapshots.count > 1, let fraction = snapshot.widthFraction { customWidths[page.id] = fraction }
             page.isRestoring = true
             page.pendingScrollY = snapshot.scrollY
-            start(page, snapshot.url)
+            if let state = snapshot.state { page.resume(state, at: snapshot.url) } else { start(page, snapshot.url) }
             return page
         }
         columns = pages
@@ -188,6 +188,8 @@ final class TrailModel {
         let url: URL
         let index: Int
         let widthFraction: CGFloat?
+        /// So it comes back with its back and forward history and scroll position, not just its address.
+        let state: Any?
     }
 
     /// Most recent last; ⇧⌘T brings them back.
@@ -204,7 +206,7 @@ final class TrailModel {
             focusedIndex = index
             restingOffset = nil
         }
-        start(page, closed.url)
+        if let state = closed.state { page.resume(state, at: closed.url) } else { start(page, closed.url) }
         makeFirstResponder(page)
         onChange()
     }

@@ -23,8 +23,11 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          xcodebuild -project Wake.xcodeproj -scheme Wake -configuration Debug \
-            -derivedDataPath build/DerivedData build 2>&1 | tee build.log | tail -n 20
+          if ! xcodebuild -project Wake.xcodeproj -scheme Wake -configuration Debug \
+            -derivedDataPath build/DerivedData build 2>&1 | tee build.log | tail -n 20; then
+            # The end of the log only names the files that failed.
+            echo "Errors:"; grep -E "error:" build.log | sort -u; exit 1
+          fi
           if grep -E "^/.*\.swift:[0-9]+:[0-9]+: warning:" build.log; then
             echo "::error::The build has warnings."; exit 1
           fi

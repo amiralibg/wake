@@ -18,11 +18,11 @@ enum WebScripts {
         controller.add(PageScriptBridge(route: .devTools), contentWorld: .page, name: DevToolsScripts.handlerName)
     }
 
-    /// Link interception, the scroll probe, page state, scroll sync, live-chip
+    /// Link interception, the hovered link, the scroll probe, page state, scroll sync, live-chip
     /// reporters, password autofill and the extension stores' install button, in
     /// Wake's world.
     static var baseScript: WKUserScript {
-        let scripts: [SharedScript] = [.linkInterceptor, .scrollProbe, .pageState, .scrollSync, .live, .passwords]
+        let scripts: [SharedScript] = [.linkInterceptor, .linkHover, .scrollProbe, .pageState, .scrollSync, .live, .passwords]
         var sources = scripts.map { $0.source(["channel": handlerName]) }
         sources.append(SharedScript.siteStyles.source(["styles": SiteStyles.shared.payload]))
         // "Add to Wake" on extension store pages; returns at once on every other site.
