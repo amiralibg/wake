@@ -8,7 +8,14 @@ const report = (href) => {
   wake.post(params.channel, { type: 'hover', href });
 };
 const linkAt = (event) => {
-  const anchor = event.composedPath().find(n => n instanceof HTMLAnchorElement || n instanceof SVGAElement);
+  const t = event.target;
+  let anchor = null;
+  if (t && t.getRootNode && t.getRootNode() === document) {
+    const el = t instanceof Element ? t : t.parentElement;
+    anchor = el ? el.closest('a') : null;
+  } else {
+    anchor = event.composedPath().find(n => n instanceof HTMLAnchorElement || n instanceof SVGAElement);
+  }
   if (!anchor) return '';
   const raw = anchor instanceof SVGAElement ? anchor.href.baseVal : anchor.getAttribute('href');
   if (!raw || raw.startsWith('javascript:')) return '';

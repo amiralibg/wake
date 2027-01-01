@@ -10,11 +10,19 @@ final class PinnedApp: Identifiable {
     let url: URL
     let page: BrowserPage
 
-    init(record: PinnedAppRecord) {
+    init(record: PinnedAppRecord, deferLoad: Bool = false) {
         id = record.id
         url = record.url
         page = BrowserPage()
-        page.load(record.url)
+        if deferLoad {
+            page.deferLoad(record.url, title: record.title)
+        } else {
+            page.load(record.url)
+        }
+    }
+
+    func ensureLoaded() {
+        page.loadDeferredIfNeeded()
     }
 
     var title: String {
@@ -51,10 +59,26 @@ final class PinnedAppsModel {
 
     var active: PinnedApp? { apps.first { $0.id == activeID } }
 
-    /// Loads every pinned app. Called once per window.
+    /// Loads every pinned app. Called once per window; staggered slightly after launch
+    /// so the window renders before pinned apps spawn their WebContent processes.
     func load() {
-        apps = store.pinnedApps().map(PinnedApp.init(record:))
+        apps = store.pinnedApps().map { PinnedApp(record: $0, deferLoad: true) }
         apps.forEach { configurePage($0.page) }
+        guard !apps.isEmpty else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self else { return }
+            for app in self.apps {
+                app.ensureLoaded()
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+        }
+    }
+
+    func closeAll() {
+        activeID = nil
+        apps.forEach { $0.page.close() }
+        apps = []
     }
 
     func isPinned(_ url: URL?) -> Bool {
@@ -71,14 +95,19 @@ final class PinnedAppsModel {
 
     func unpin(_ app: PinnedApp) {
         if activeID == app.id { activeID = nil }
-        app.page.webView.stopLoading()
+        app.page.close()
         apps.removeAll { $0.id == app.id }
         store.unpinApp(id: app.id)
     }
 
     /// Clicking an app shows it; clicking the showing app puts it away.
     func toggle(_ app: PinnedApp) {
-        activeID = activeID == app.id ? nil : app.id
+        if activeID == app.id {
+            activeID = nil
+        } else {
+            app.ensureLoaded()
+            activeID = app.id
+        }
     }
 
     func toggle(index: Int) {

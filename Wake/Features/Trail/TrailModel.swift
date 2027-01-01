@@ -153,22 +153,31 @@ final class TrailModel {
         release(columns)
         columns = []
         customWidths = [:]
+        onStageIDs = []
         focusedIndex = 0
         restingOffset = nil
     }
 
-    /// Recreates columns from a saved thread and starts loading them.
+    /// Recreates columns from a saved thread. The focused column and its immediate
+    /// neighbours start loading right away; off-stage columns wait until scrolled on stage.
     func restore(_ snapshots: [BrowserThread.ColumnSnapshot], focusedIndex: Int) {
-        let pages = snapshots.map { snapshot -> BrowserPage in
+        let clampedFocus = min(max(focusedIndex, 0), max(snapshots.count - 1, 0))
+        let pages = snapshots.enumerated().map { index, snapshot -> BrowserPage in
             let page = makePage(for: snapshot.url)
             if snapshots.count > 1, let fraction = snapshot.widthFraction { customWidths[page.id] = fraction }
             page.isRestoring = true
             page.pendingScrollY = snapshot.scrollY
-            if let state = snapshot.state { page.resume(state, at: snapshot.url) } else { start(page, snapshot.url) }
+            let isNearFocus = abs(index - clampedFocus) <= 1
+            if isNearFocus || awaitingExtension[page.id] != nil {
+                if let state = snapshot.state { page.resume(state, at: snapshot.url) } else { start(page, snapshot.url) }
+            } else {
+                page.deferLoad(snapshot.url, title: snapshot.title, state: snapshot.state)
+            }
             return page
         }
+        onStageIDs = []
         columns = pages
-        self.focusedIndex = min(max(focusedIndex, 0), max(pages.count - 1, 0))
+        self.focusedIndex = clampedFocus
     }
 
     func closeFocused() {
@@ -283,8 +292,12 @@ final class TrailModel {
 
     // MARK: Stage
 
+    @ObservationIgnored private var onStageIDs: Set<BrowserPage.ID> = []
+
     /// Tells each page whether it's on (or near) the stage.
     func setOnStage(_ ids: Set<BrowserPage.ID>) {
+        guard ids != onStageIDs else { return }
+        onStageIDs = ids
         for page in columns { page.setOnStage(ids.contains(page.id)) }
     }
 
@@ -399,7 +412,7 @@ final class TrailModel {
         return index + 1 + companions.count
     }
 
-    private func isCompanion(_ column: BrowserPage, of page: BrowserPage) -> Bool {
+    func isCompanion(_ column: BrowserPage, of page: BrowserPage) -> Bool {
         column.inspectedPage === page || previewSources[column.id] === page
     }
 

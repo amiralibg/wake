@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import Observation
 import WebKit
 
@@ -18,10 +19,17 @@ final class ThumbnailStore {
     private(set) var version = 0
 
     /// Decoded pictures, bounded by their pixel bytes (a 480 pt snapshot on a Retina
-    /// display is ~1.8 MB). Anything evicted is read back from its JPEG on demand.
+    /// display is ~1.8 MB). Anything evicted is read back from its JPEG asynchronously.
     @ObservationIgnored private let cache = NSCache<NSUUID, NSImage>()
+    @ObservationIgnored private var loading: Set<UUID> = []
+    /// Negative cache: IDs known to have no JPEG on disk yet, avoiding repeated stat calls.
+    @ObservationIgnored private var missing: Set<UUID> = []
+    /// Coalesces rapid re-snapshots of the same thread/URL (e.g. opening/peeking the Deck).
+    @ObservationIgnored private var lastCaptured: [UUID: (url: URL?, at: ContinuousClock.Instant)] = [:]
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let width: CGFloat
+
+    private static let recaptureCooldown: Duration = .seconds(3)
 
     private init(folder: String, width: CGFloat, memoryLimit: Int) {
         self.width = width
@@ -31,13 +39,30 @@ final class ThumbnailStore {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    /// `id` is a thread's (Deck) or a moment's.
+    /// `id` is a thread's (Deck) or a moment's. Returns cached images immediately and
+    /// decodes disk JPEGs off the main thread on cache miss so UI rendering never stalls.
     func image(for id: UUID) -> NSImage? {
         _ = version
         if let image = cache.object(forKey: id as NSUUID) { return image }
-        guard let image = NSImage(contentsOf: fileURL(for: id)) else { return nil }
-        store(image, for: id)
-        return image
+        if missing.contains(id) || loading.contains(id) { return nil }
+        loading.insert(id)
+        let url = fileURL(for: id)
+        Task { [weak self] in
+            let cgImage = await Task.detached(priority: .userInitiated) {
+                Self.decodeCGImage(at: url)
+            }.value
+            guard let self else { return }
+            self.loading.remove(id)
+            if let cgImage {
+                let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+                self.missing.remove(id)
+                self.store(image, pixels: cgImage.width * cgImage.height, for: id)
+                self.version += 1
+            } else {
+                self.missing.insert(id)
+            }
+        }
+        return nil
     }
 
     /// Memory is tight: drop every decoded picture (they're all on disk).
@@ -45,19 +70,25 @@ final class ThumbnailStore {
         cache.removeAllObjects()
     }
 
-    private func store(_ image: NSImage, for id: UUID) {
-        let pixels = image.representations.first.map { $0.pixelsWide * $0.pixelsHigh }
+    private func store(_ image: NSImage, pixels: Int? = nil, for id: UUID) {
+        let count = pixels ?? image.representations.first.map { $0.pixelsWide * $0.pixelsHigh }
             ?? Int(image.size.width * image.size.height * 4)
-        cache.setObject(image, forKey: id as NSUUID, cost: pixels * 4)
+        cache.setObject(image, forKey: id as NSUUID, cost: count * 4)
     }
 
     func capture(_ page: BrowserPage, for id: UUID) {
         guard page.webView.window != nil, page.webView.bounds.width > 0 else { return }
+        let now = ContinuousClock.now
+        if let recent = lastCaptured[id], recent.url == page.url, (now - recent.at) < Self.recaptureCooldown {
+            return
+        }
+        lastCaptured[id] = (page.url, now)
         let configuration = WKSnapshotConfiguration()
         configuration.snapshotWidth = NSNumber(value: Double(width))
         page.webView.takeSnapshot(with: configuration) { [weak self] image, _ in
             MainActor.assumeIsolated {
                 guard let self, let image else { return }
+                self.missing.remove(id)
                 self.store(image, for: id)
                 self.version += 1
                 self.write(image, to: self.fileURL(for: id))
@@ -67,11 +98,19 @@ final class ThumbnailStore {
 
     func remove(_ id: UUID) {
         cache.removeObject(forKey: id as NSUUID)
-        try? FileManager.default.removeItem(at: fileURL(for: id))
+        missing.insert(id)
+        lastCaptured[id] = nil
+        let url = fileURL(for: id)
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: url) }
     }
 
     private func fileURL(for id: UUID) -> URL {
         directory.appending(path: "\(id.uuidString).jpg")
+    }
+
+    private nonisolated static func decodeCGImage(at url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 
     /// JPEG encoding takes tens of milliseconds for a Retina snapshot, so it runs off

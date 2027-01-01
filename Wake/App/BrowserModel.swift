@@ -277,6 +277,7 @@ final class BrowserModel {
     /// Called when the window closes: stop claiming threads and save them.
     func windowWillClose() {
         Extensions.windowClosed(self)
+        apps.closeAll()
         for live in [thread] + backgroundThreads {
             store.save(live)
             store.release(live.id)

@@ -60,7 +60,9 @@ const findPrice = () => {
   return null;
 };
 let lastPrice = '';
+let priceChecked = false;
 const reportPrice = () => {
+  priceChecked = true;
   const price = findPrice();
   const key = price ? price.amount + price.currency : '';
   if (!price || key === lastPrice) return;
@@ -70,10 +72,11 @@ const reportPrice = () => {
 
 // CI on GitHub pull requests, from the merge box's own words.
 let lastCI = '';
+const isGitHubPR = () => location.hostname === 'github.com' && /\/pull\/\d+/.test(location.pathname);
 const reportCI = () => {
-  if (location.hostname !== 'github.com' || !/\/pull\/\d+/.test(location.pathname)) return;
+  if (!isGitHubPR()) return;
   const box = document.querySelector('[data-testid="mergebox-partial"], .merge-pr, #partial-pull-merging, .mergeability-details') || document.querySelector('main');
-  const text = box ? box.innerText : '';
+  const text = box ? (box.textContent || '') : '';
   let state = '';
   if (/checks? (have |has )?failed|were not successful|failing check/i.test(text)) state = 'failed';
   else if (/haven.t completed yet|checks? (are |is )?(in progress|pending|queued)|expected.{0,20}waiting/i.test(text)) state = 'pending';
@@ -82,28 +85,56 @@ const reportCI = () => {
 };
 
 // "Updated": the text changed noticeably while this column wasn't focused.
+// Uses textContent (not innerText) to avoid forcing synchronous layout on busy pages.
 let baseline = null;
-const size = () => (document.body ? document.body.innerText.length : 0);
+let wasChanged = false;
+const size = () => (document.body ? (document.body.textContent || '').length : 0);
 const checkChanged = () => {
-  if (baseline === null) return;
-  if (document.hasFocus()) { baseline = size(); return; }
+  if (baseline === null || document.hasFocus()) return;
   const now = size();
-  if (Math.abs(now - baseline) > 200) { baseline = now; post({ changed: true }); }
+  if (Math.abs(now - baseline) > 200) {
+    baseline = now;
+    if (!wasChanged) { wasChanged = true; post({ changed: true }); }
+  }
 };
-window.addEventListener('focus', () => { baseline = size(); post({ changed: false }); });
+window.addEventListener('blur', () => { baseline = size(); });
+window.addEventListener('focus', () => {
+  baseline = size();
+  if (wasChanged) { wasChanged = false; post({ changed: false }); }
+});
 
 // Single-page apps change pages without a navigation the engine reports.
 let href = location.href;
+let priceDirty = false;
 const check = throttle(() => {
   if (location.href !== href) {
-    href = location.href; lastPrice = ''; lastCI = '';
+    href = location.href; lastPrice = ''; lastCI = ''; priceChecked = false; priceDirty = true;
+    wasChanged = false;
     post({ reset: true });
   }
-  reportPrice(); reportCI(); checkChanged();
+  if (!priceChecked || priceDirty) { priceDirty = false; reportPrice(); }
+  reportCI();
+  checkChanged();
 }, 4000);
+const onMutate = (records) => {
+  const urlChanged = location.href !== href;
+  if (!urlChanged && priceChecked && !priceDirty) {
+    for (const r of records) {
+      for (const n of r.addedNodes) {
+        if (n.nodeType === 1 && (n.tagName === 'SCRIPT' || n.tagName === 'META' || (n.hasAttribute && n.hasAttribute('itemprop')))) {
+          priceDirty = true;
+          break;
+        }
+      }
+      if (priceDirty) break;
+    }
+  }
+  if (!urlChanged && !priceDirty && document.hasFocus() && !isGitHubPR()) return;
+  check();
+};
 const start = () => {
   setTimeout(() => { reportPrice(); reportCI(); }, 1500);
-  setTimeout(() => { baseline = size(); }, 3000);
-  new MutationObserver(check).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  setTimeout(() => { if (baseline === null) baseline = size(); }, 3000);
+  new MutationObserver(onMutate).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 };
 document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start) : start();

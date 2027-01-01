@@ -76,20 +76,48 @@ window.fetch = async function (input, init = {}) {
   }
   try {
     const response = await originalFetch.apply(this, arguments);
-    let preview = null, size = null;
+    const ms = performance.now() - start;
     const responseHeaders = {};
     try { response.headers.forEach((v, k) => responseHeaders[k] = v); } catch {}
-    try {
-      const type = response.headers.get('content-type') || '';
-      const length = response.headers.get('content-length');
-      if (length) size = parseInt(length, 10);
-      if (type.includes('json') || type.includes('text') || type.includes('javascript') || type.includes('xml')) {
-        const text = await response.clone().text();
-        preview = text.slice(0, 20000);
-        size = size || text.length;
-      }
-    } catch {}
-    post({ type: 'response', id, status: response.status, ms: performance.now() - start, preview, headers: responseHeaders, size });
+    const type = response.headers.get('content-type') || '';
+    const length = response.headers.get('content-length');
+    const declaredSize = length ? parseInt(length, 10) : null;
+    const wantsPreview = type.includes('json') || type.includes('text') || type.includes('javascript') || type.includes('xml');
+    if (!wantsPreview || type.includes('event-stream')) {
+      post({ type: 'response', id, status: response.status, ms, preview: null, headers: responseHeaders, size: declaredSize });
+      return response;
+    }
+    // Read a bounded preview asynchronously so the caller receives the Response immediately
+    // and streaming responses never stall waiting for EOF.
+    const clone = response.clone();
+    (async () => {
+      let preview = null, size = declaredSize;
+      try {
+        if (clone.body && clone.body.getReader) {
+          const reader = clone.body.getReader();
+          const decoder = new TextDecoder();
+          let out = '', bytes = 0;
+          const limit = 20000;
+          while (out.length < limit) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (value) {
+              bytes += value.byteLength;
+              out += decoder.decode(value, { stream: true });
+            }
+          }
+          out += decoder.decode();
+          reader.cancel().catch(() => {});
+          preview = out.slice(0, limit);
+          size = size || bytes;
+        } else {
+          const text = await clone.text();
+          preview = text.slice(0, 20000);
+          size = size || text.length;
+        }
+      } catch {}
+      post({ type: 'response', id, status: response.status, ms: performance.now() - start, preview, headers: responseHeaders, size });
+    })();
     return response;
   } catch (error) {
     post({ type: 'response', id, status: 0, ms: performance.now() - start, error: String(error) });
@@ -125,7 +153,7 @@ XMLHttpRequest.prototype.send = function (body) {
       const text = (this.responseType === '' || this.responseType === 'text') ? String(this.responseText) : null;
       post({ type: 'response', id: w.id, status: this.status, ms: performance.now() - start, headers,
         preview: text ? text.slice(0, 20000) : null, size: text ? text.length : null });
-    });
+    }, { once: true });
   }
   return send.apply(this, arguments);
 };

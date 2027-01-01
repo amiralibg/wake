@@ -205,6 +205,42 @@ extension SettingsEntry {
 /// start of the label beats one inside it, the label beats keywords, keywords beat
 /// the description, and a one-letter typo in a longer word ("cornr") still finds it.
 enum SettingsSearch {
+    /// Pre-folded, pre-tokenized fields so per-keystroke ranking in ⌘K and Settings
+    /// never runs ICU string folding or token splitting across 100+ items.
+    private struct Indexed: Sendable {
+        let label: String
+        let labelWords: [String]
+        let keywords: [String]
+        let keywordWords: [String]
+        let typoWords: [String]
+        let context: [String]
+        let detail: String
+
+        init(label: String, keywords: [String], context: [String], detail: String?) {
+            let foldedLabel = SettingsSearch.fold(label)
+            let lWords = SettingsSearch.split(foldedLabel)
+            let foldedKeywords = keywords.map(SettingsSearch.fold)
+            let kWords = foldedKeywords.flatMap(SettingsSearch.split)
+            self.label = foldedLabel
+            self.labelWords = lWords
+            self.keywords = foldedKeywords
+            self.keywordWords = kWords
+            self.typoWords = lWords + kWords
+            self.context = context.map(SettingsSearch.fold)
+            self.detail = detail.map(SettingsSearch.fold) ?? ""
+        }
+    }
+
+    private static let indexedEntries: [SettingsEntry.ID: Indexed] = Dictionary(
+        uniqueKeysWithValues: SettingsEntry.all.map { entry in
+            (entry.id, Indexed(label: entry.label, keywords: entry.keywords, context: [entry.section.title, entry.group ?? ""], detail: entry.detail))
+        }
+    )
+
+    private static let indexedCommands: [(command: WakeCommand, indexed: Indexed)] = WakeCommand.allCases.map { command in
+        (command, Indexed(label: command.title, keywords: command.keywords, context: [command.category.title], detail: nil))
+    }
+
     static func results(for query: String, in entries: [SettingsEntry] = SettingsEntry.all, limit: Int = 12) -> [SettingsEntry] {
         ranked(query, in: entries, limit: limit).map(\.entry)
     }
@@ -214,7 +250,10 @@ enum SettingsSearch {
         let words = tokens(query)
         guard !words.isEmpty else { return [] }
         return entries
-            .compactMap { entry in score(words, label: entry.label, keywords: entry.keywords, context: [entry.section.title, entry.group ?? ""], detail: entry.detail).map { (entry, $0) } }
+            .compactMap { entry -> (SettingsEntry, Int)? in
+                let item = indexedEntries[entry.id] ?? Indexed(label: entry.label, keywords: entry.keywords, context: [entry.section.title, entry.group ?? ""], detail: entry.detail)
+                return score(words, in: item).map { (entry, $0) }
+            }
             .sorted { $0.1 > $1.1 }
             .prefix(limit)
             .map { ($0.0, $0.1) }
@@ -228,8 +267,8 @@ enum SettingsSearch {
     static func rankedCommands(_ query: String, limit: Int = 5) -> [(command: WakeCommand, score: Int)] {
         let words = tokens(query)
         guard !words.isEmpty else { return [] }
-        return WakeCommand.allCases
-            .compactMap { command in score(words, label: command.title, keywords: command.keywords, context: [command.category.title], detail: nil).map { (command, $0) } }
+        return indexedCommands
+            .compactMap { pair in score(words, in: pair.indexed).map { (pair.command, $0) } }
             .sorted { $0.1 > $1.1 }
             .prefix(limit)
             .map { ($0.0, $0.1) }
@@ -241,32 +280,31 @@ enum SettingsSearch {
 
     /// The best score for the words, or nil if any word matches nothing.
     static func score(_ words: [String], label: String, keywords: [String], context: [String], detail: String?) -> Int? {
-        let label = fold(label)
-        let labelWords = split(label)
-        let keywords = keywords.map(fold)
-        let keywordWords = keywords.flatMap(split)
-        let context = context.map(fold)
-        let detail = detail.map(fold) ?? ""
+        score(words, in: Indexed(label: label, keywords: keywords, context: context, detail: detail))
+    }
+
+    private static func score(_ words: [String], in item: Indexed) -> Int? {
         var total = 0
         for word in words {
             var best = 0
-            if labelWords.first?.hasPrefix(word) == true { best = 40 }
-            else if labelWords.contains(where: { $0.hasPrefix(word) }) { best = 32 }
-            else if label.contains(word) { best = 22 }
-            else if keywords.contains(where: { $0.hasPrefix(word) }) || keywordWords.contains(where: { $0.hasPrefix(word) }) { best = 18 }
-            else if keywords.contains(where: { $0.contains(word) }) { best = 12 }
-            else if context.contains(where: { $0.hasPrefix(word) }) { best = 10 }
-            else if word.count >= 3, detail.contains(word) { best = 6 }
-            else if word.count >= 5, (labelWords + keywordWords).contains(where: { isTypo(word, of: $0) }) { best = 8 }
+            if item.labelWords.first?.hasPrefix(word) == true { best = 40 }
+            else if item.labelWords.contains(where: { $0.hasPrefix(word) }) { best = 32 }
+            else if item.label.contains(word) { best = 22 }
+            else if item.keywords.contains(where: { $0.hasPrefix(word) }) || item.keywordWords.contains(where: { $0.hasPrefix(word) }) { best = 18 }
+            else if item.keywords.contains(where: { $0.contains(word) }) { best = 12 }
+            else if item.context.contains(where: { $0.hasPrefix(word) }) { best = 10 }
+            else if word.count >= 3, item.detail.contains(word) { best = 6 }
+            else if word.count >= 5, item.typoWords.contains(where: { isTypo(word, of: $0) }) { best = 8 }
             guard best > 0 else { return nil }
             total += best
         }
         // Shorter labels are more likely the one meant ("Theme" over "Theme colour…").
-        return total * 100 - label.count
+        return total * 100 - item.label.count
     }
 
     private static func fold(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        if text.utf8.allSatisfy({ $0 < 128 }) { return text.lowercased() }
+        return text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 
     private static func split(_ text: String) -> [String] {
@@ -289,12 +327,13 @@ enum SettingsSearch {
         if a.isEmpty { return b.count }
         if b.isEmpty { return a.count }
         var previous = Array(0...b.count)
+        var current = Array(repeating: 0, count: b.count + 1)
         for i in 1...a.count {
-            var current = [i] + Array(repeating: 0, count: b.count)
+            current[0] = i
             for j in 1...b.count {
                 current[j] = min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
             }
-            previous = current
+            swap(&previous, &current)
         }
         return previous[b.count]
     }

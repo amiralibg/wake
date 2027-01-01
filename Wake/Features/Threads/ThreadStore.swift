@@ -15,6 +15,9 @@ final class ThreadStore {
     private var pendingSaves: [UUID: Task<Void, Never>] = [:]
     private var pendingThreads: [UUID: WeakThread] = [:]
     private var terminationObserver: NSObjectProtocol?
+    /// Cached unresolved threads, invalidated on any thread mutation so UI reads don't
+    /// hit SQLite on every SwiftUI body pass.
+    private var cachedUnresolved: [ThreadRecord]?
 
     private init() {
         let models: [any PersistentModel.Type] = [ThreadRecord.self, ColumnRecord.self, VisitRecord.self, SearchRecord.self, PinnedAppRecord.self, MomentRecord.self]
@@ -43,11 +46,14 @@ final class ThreadStore {
     // MARK: Threads
 
     func unresolvedThreads() -> [ThreadRecord] {
+        if let cachedUnresolved { return cachedUnresolved }
         let descriptor = FetchDescriptor<ThreadRecord>(
             predicate: #Predicate { !$0.isResolved },
             sortBy: [SortDescriptor(\.lastActiveAt, order: .reverse)]
         )
-        return (try? context.fetch(descriptor)) ?? []
+        let records = (try? context.fetch(descriptor)) ?? []
+        cachedUnresolved = records
+        return records
     }
 
     /// Resolved threads, most recently resolved first (shown in Moments).
@@ -64,6 +70,7 @@ final class ThreadStore {
         guard let record = record(for: threadID) else { return }
         record.isResolved = false
         record.lastActiveAt = .now
+        cachedUnresolved = nil
         try? context.save()
     }
 
@@ -92,24 +99,58 @@ final class ThreadStore {
         let existing = record(for: thread.id)
         // Empty threads aren't worth keeping.
         guard !columns.isEmpty || thread.customTitle != nil else {
-            if let existing, !existing.isResolved { context.delete(existing) }
-            try? context.save()
+            if let existing, !existing.isResolved {
+                context.delete(existing)
+                cachedUnresolved = nil
+                try? context.save()
+            }
             return
         }
+        let isNew = existing == nil
         let record = existing ?? {
             let record = ThreadRecord(id: thread.id, title: thread.title, createdAt: thread.createdAt)
             context.insert(record)
             return record
         }()
-        record.customTitle = thread.customTitle
-        record.developerMode = thread.developerMode
-        record.title = thread.title
-        record.lastActiveAt = thread.lastActiveAt
-        record.focusedIndex = focusedIndex
-        record.columns.forEach(context.delete)
-        record.columns = columns.enumerated().map { index, column in
-            ColumnRecord(order: index, url: column.url, title: column.title, widthFraction: column.widthFraction.map(Double.init))
+        var changed = isNew
+        if record.customTitle != thread.customTitle { record.customTitle = thread.customTitle; changed = true }
+        if record.developerMode != thread.developerMode { record.developerMode = thread.developerMode; changed = true }
+        if record.title != thread.title { record.title = thread.title; changed = true }
+        if abs(record.lastActiveAt.timeIntervalSince(thread.lastActiveAt)) >= 1 {
+            record.lastActiveAt = thread.lastActiveAt
+            changed = true
         }
+        if record.focusedIndex != focusedIndex { record.focusedIndex = focusedIndex; changed = true }
+
+        // Diff columns in place instead of deleting and recreating every ColumnRecord on
+        // every title/focus/URL update.
+        let ordered = record.orderedColumns
+        let shared = min(ordered.count, columns.count)
+        for index in 0..<shared {
+            let existingCol = ordered[index]
+            let next = columns[index]
+            let nextWidth = next.widthFraction.map(Double.init)
+            if existingCol.order != index { existingCol.order = index; changed = true }
+            if existingCol.url != next.url { existingCol.url = next.url; changed = true }
+            if existingCol.title != next.title { existingCol.title = next.title; changed = true }
+            if existingCol.widthFraction != nextWidth { existingCol.widthFraction = nextWidth; changed = true }
+        }
+        if ordered.count > columns.count {
+            for index in columns.count..<ordered.count {
+                context.delete(ordered[index])
+            }
+            record.columns = Array(ordered.prefix(columns.count))
+            changed = true
+        } else if columns.count > ordered.count {
+            for index in ordered.count..<columns.count {
+                let next = columns[index]
+                let col = ColumnRecord(order: index, url: next.url, title: next.title, widthFraction: next.widthFraction.map(Double.init))
+                record.columns.append(col)
+            }
+            changed = true
+        }
+        guard changed else { return }
+        cachedUnresolved = nil
         try? context.save()
     }
 
@@ -119,6 +160,7 @@ final class ThreadStore {
         record.isResolved = true
         record.outcome = outcome
         record.resolvedAt = .now
+        cachedUnresolved = nil
         try? context.save()
     }
 
@@ -128,12 +170,14 @@ final class ThreadStore {
         record.isResolved = true
         record.outcome = outcome
         record.resolvedAt = .now
+        cachedUnresolved = nil
         try? context.save()
     }
 
     /// Marks a thread as just used (reviving it from below the waterline).
     func touch(threadID: UUID) {
         record(for: threadID)?.lastActiveAt = .now
+        cachedUnresolved = nil
         try? context.save()
     }
 
@@ -141,6 +185,7 @@ final class ThreadStore {
         pendingSaves[threadID]?.cancel()
         pendingSaves[threadID] = nil
         if let record = record(for: threadID) { context.delete(record) }
+        cachedUnresolved = nil
         try? context.save()
     }
 

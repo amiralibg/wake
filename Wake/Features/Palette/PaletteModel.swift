@@ -11,7 +11,7 @@ final class PaletteModel {
     /// In the Deck the cards already show what's recent, so the list waits for typing.
     var showsRecentsWhenEmpty = true { didSet { if showsRecentsWhenEmpty != oldValue { rebuild() } } }
     var query = "" {
-        didSet { if query != oldValue { refresh() } }
+        didSet { if !isResetting, query != oldValue { refresh() } }
     }
     var selection = 0
     private(set) var results: [SearchResult] = []
@@ -25,11 +25,17 @@ final class PaletteModel {
     /// History ranked for the typed words.
     @ObservationIgnored var history: (String) -> HistoryMatches = { _ in HistoryMatches() }
     @ObservationIgnored private var matches = HistoryMatches()
+    /// Snapshot of open pages captured when the palette opens so keystrokes and remote
+    /// search replies don't re-query SwiftData threads on every character.
+    @ObservationIgnored private var cachedOpenPages: [OpenPage]?
+    /// Settings entries excluding duplicate shortcut rows, filtered once.
+    private static let paletteSettings: [SettingsEntry] = SettingsEntry.all.filter { $0.section != .shortcuts || $0.id == "columnMode" }
     /// The page's own address, filled in by ⌘L. Until you type, the list treats the
     /// field as empty.
     @ObservationIgnored private var prefilled: (url: URL, text: String)?
     @ObservationIgnored private let service = SearchService()
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var isResetting = false
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -67,7 +73,7 @@ final class PaletteModel {
             .filter { $0.command.isInPalette && isAvailable($0.command) }
             .prefix(commandLimit)
         // Shortcut entries would repeat the commands above.
-        let settings = SettingsSearch.ranked(query, in: SettingsEntry.all.filter { $0.section != .shortcuts || $0.id == "columnMode" }, limit: settingLimit)
+        let settings = SettingsSearch.ranked(query, in: Self.paletteSettings, limit: settingLimit)
         var sections: [(score: Int, section: PaletteSection)] = []
         if let best = commands.first?.score {
             sections.append((best, PaletteSection(title: "Commands", items: commands.map { PaletteItem.command($0.command) })))
@@ -96,7 +102,12 @@ final class PaletteModel {
             }
             return commandSections(for: rest, commandLimit: 12, settingLimit: 6)
         }
-        let matchingPages = query.isEmpty ? [] : openPages().filter { Self.matches(query, title: $0.title, url: $0.url) }
+        let allOpen = cachedOpenPages ?? {
+            let pages = openPages()
+            cachedOpenPages = pages
+            return pages
+        }()
+        let matchingPages = query.isEmpty ? [] : allOpen.filter { Self.matches(query, title: $0.title, url: $0.url) }
         let openURLs = Set(matchingPages.map(\.url))
         let matchingRecents = (query.isEmpty ? recents() : matches.pages)
             // Already listed as open: going back to it beats opening it twice.
@@ -165,13 +176,16 @@ final class PaletteModel {
 
     func reset() {
         searchTask?.cancel()
+        isResetting = true
         prefilled = nil
+        cachedOpenPages = nil
         query = ""
         matches = HistoryMatches()
         results = []
         suggestions = []
         selection = 0
         isSearching = false
+        isResetting = false
         // Even with the same (empty) words: what's recent has changed since last time.
         rebuild()
     }

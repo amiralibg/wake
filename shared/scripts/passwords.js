@@ -16,7 +16,15 @@ const isVisible = (el) => {
   return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
 };
 const scope = (el) => el.form || el.closest('form') || document;
-const passwordsIn = (root) => Array.from(root.querySelectorAll('input[type=password]')).filter(isVisible);
+const passwordsIn = (root) => {
+  const nodes = root.querySelectorAll('input[type=password]');
+  if (!nodes.length) return [];
+  const out = [];
+  for (let i = 0; i < nodes.length; i++) {
+    if (isVisible(nodes[i])) out.push(nodes[i]);
+  }
+  return out;
+};
 
 // A field that holds the account name: a text or email input before the password,
 // or one marked as a username/email, in a form with a password field (or a form
@@ -25,10 +33,10 @@ const isUsernameField = (el) => {
   if (!(el instanceof HTMLInputElement) || !textTypes.has(el.type)) return false;
   const ac = (el.autocomplete || '').toLowerCase();
   if (ac.includes('username') || ac === 'email') return true;
-  if (ac === 'off' && !passwordsIn(scope(el)).length) return false;
+  const passwords = passwordsIn(scope(el));
+  if (ac === 'off' && !passwords.length) return false;
   const hint = `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute('aria-label') || ''}`.toLowerCase();
   const looksLikeAccount = /user|email|e-mail|login|account|identifier|phone/.test(hint);
-  const passwords = passwordsIn(scope(el));
   if (passwords.length) return looksLikeAccount || el.type === 'email' || precedes(el, passwords[0]);
   return looksLikeAccount && !!el.form;
 };
@@ -46,7 +54,7 @@ const passwordKind = (el) => {
 };
 
 const usernameFor = (root, before) => {
-  const candidates = Array.from(root.querySelectorAll('input')).filter((el) => isVisible(el) && isUsernameField(el) && el.value);
+  const candidates = Array.from(root.querySelectorAll('input')).filter((el) => el.value && isUsernameField(el) && isVisible(el));
   const earlier = before ? candidates.filter((el) => precedes(el, before)) : candidates;
   const field = earlier[earlier.length - 1] || candidates[0];
   return field ? field.value.trim() : '';
