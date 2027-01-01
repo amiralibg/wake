@@ -27,13 +27,13 @@ private struct WindowEdgeMonitor: NSViewRepresentable {
     func makeNSView(context: Context) -> MonitorView { MonitorView() }
 
     func updateNSView(_ view: MonitorView, context: Context) {
-        view.edges = edges
         view.threshold = threshold
         view.action = action
+        view.setEdges(edges)
     }
 
     final class MonitorView: NSView {
-        var edges: Set<WindowEdge> = []
+        private var edges: Set<WindowEdge> = []
         var threshold: CGFloat = 14
         var action: (WindowEdge) -> Void = { _ in }
 
@@ -42,11 +42,22 @@ private struct WindowEdgeMonitor: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+        func setEdges(_ next: Set<WindowEdge>) {
+            guard next != edges else { return }
+            edges = next
+            if edges.isEmpty { current = nil }
+            updateMonitor()
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            updateMonitor()
+        }
+
+        private func updateMonitor() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
-            guard let window else { return }
+            guard let window, !edges.isEmpty else { return }
             window.acceptsMouseMovedEvents = true
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
                 MainActor.assumeIsolated { self?.handle(event) }
@@ -55,7 +66,7 @@ private struct WindowEdgeMonitor: NSViewRepresentable {
         }
 
         private func handle(_ event: NSEvent) {
-            guard let window, event.window === window, let content = window.contentView else { return }
+            guard !edges.isEmpty, let window, event.window === window, let content = window.contentView else { return }
             let point = content.convert(event.locationInWindow, from: nil)
             let height = content.bounds.height
             let y = content.isFlipped ? height - point.y : point.y

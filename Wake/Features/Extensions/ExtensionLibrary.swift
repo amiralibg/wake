@@ -117,7 +117,11 @@ final class ExtensionLibrary: NSObject {
             for record in records {
                 let url = ExtensionPackage.packageURL(for: record)
                 do {
-                    let webExtension = try await WKWebExtension(resourceBaseURL: ExtensionCompat.prepared(url))
+                    // Prepare compat files off the main thread so launch doesn't block on disk I/O.
+                    let preparedURL = await Task.detached(priority: .utility) {
+                        ExtensionCompat.prepared(url)
+                    }.value
+                    let webExtension = try await WKWebExtension(resourceBaseURL: preparedURL)
                     let item = InstalledExtension(record: record, webExtension: webExtension)
                     items.append(item)
                     if record.isEnabled { load(item) }
@@ -564,6 +568,7 @@ final class ExtensionLibrary: NSObject {
 
     /// Tells open store pages what changed (installed, removed, in progress).
     func refreshStorePages() {
+        WebScripts.invalidateBaseScript()
         let state = storeState
         for browser in BrowserModel.everyWindow {
             for page in browser.trail.columns where ExtensionStore.item(in: page.url) != nil {

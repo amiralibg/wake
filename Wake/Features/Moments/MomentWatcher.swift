@@ -20,6 +20,8 @@ final class MomentWatcher: NSObject {
     private var finished: CheckedContinuation<Bool, Never>?
     /// Tells one load's timeout from the next load's.
     private var loadID = 0
+    /// Exponential backoff for persistently failing URLs so they don't monopolize every pass.
+    private var failures: [UUID: (count: Int, retryAfter: Date)] = [:]
 
     func start() {
         guard loop == nil else { return }
@@ -41,6 +43,7 @@ final class MomentWatcher: NSObject {
             moment.url.scheme?.hasPrefix("http") == true
                 && moment.changedAt == nil
                 && now.timeIntervalSince(moment.lastCheckedAt ?? .distantPast) >= recheckAfter
+                && (failures[moment.id].map { now >= $0.retryAfter } ?? true)
         }
         for moment in due.prefix(12) {
             guard !Task.isCancelled else { return }
@@ -50,10 +53,19 @@ final class MomentWatcher: NSObject {
     }
 
     private func check(_ moment: MomentRecord) async {
-        guard let text = await load(moment.url), !text.isEmpty else { return }
-        let store = MomentStore.shared
-        let summary = MomentDiff.hash(text) == moment.contentHash ? nil : MomentDiff.summary(old: moment.contentText, new: text)
-        store.update(moment) { moment in
+        guard let text = await load(moment.url), !text.isEmpty else {
+            let count = (failures[moment.id]?.count ?? 0) + 1
+            let backoff = min(recheckAfter, 3600 * pow(2, Double(min(count - 1, 4))))
+            failures[moment.id] = (count, Date.now.addingTimeInterval(backoff))
+            return
+        }
+        failures[moment.id] = nil
+        let oldHash = moment.contentHash
+        let oldText = moment.contentText
+        let summary = await Task.detached(priority: .utility) {
+            MomentDiff.hash(text) == oldHash ? nil : MomentDiff.summary(old: oldText, new: text)
+        }.value
+        MomentStore.shared.update(moment) { moment in
             moment.lastCheckedAt = .now
             if let summary {
                 moment.changedAt = .now
@@ -92,6 +104,7 @@ final class MomentWatcher: NSObject {
         configuration.websiteDataStore = .default()
         configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
         configuration.mediaTypesRequiringUserActionForPlayback = .all
+        ContentBlocker.shared.attach(to: configuration.userContentController)
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 900), configuration: configuration)
         view.navigationDelegate = self
         return view

@@ -82,13 +82,15 @@ final class ContentBlocker {
     }
 
     /// Downloads the lists again (or uses the last copy offline) and recompiles.
-    func update() {
+    /// Pass `downloadFresh: false` when only the allowlist changed so cached lists
+    /// on disk are reused without re-downloading EasyList and EasyPrivacy.
+    func update(downloadFresh: Bool = true) {
         guard isEnabled else { return }
         updateTask?.cancel()
         status = .updating
         let allowed = allowedSites
         updateTask = Task {
-            let texts = await Self.download()
+            let texts = downloadFresh ? await Self.download() : await Self.loadCachedOrDownload()
             guard !Task.isCancelled else { return }
             guard !texts.isEmpty else {
                 status = .failed("Couldn't download the filter lists. Check your connection and try again.")
@@ -106,8 +108,8 @@ final class ContentBlocker {
                 }
                 install(list)
                 ruleCount = count
-                lastUpdated = .now
-                status = .ready(rules: count, updated: .now)
+                if downloadFresh || lastUpdated == nil { lastUpdated = .now }
+                status = .ready(rules: count, updated: lastUpdated ?? .now)
             } catch {
                 status = .failed("WebKit couldn't compile the filter lists: \(error.localizedDescription)")
             }
@@ -129,13 +131,13 @@ final class ContentBlocker {
             allowedSites.append(site)
         }
         UserDefaults.standard.set(allowedSites, forKey: "blocker.allowed")
-        update()
+        update(downloadFresh: false)
     }
 
     func removeAllowed(_ site: String) {
         allowedSites.removeAll { $0 == site }
         UserDefaults.standard.set(allowedSites, forKey: "blocker.allowed")
-        update()
+        update(downloadFresh: false)
     }
 
     private func install(_ list: WKContentRuleList) {
@@ -162,6 +164,14 @@ final class ContentBlocker {
         let folder = URL.applicationSupportDirectory.appendingPathComponent("Blocker", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
+    }
+
+    /// Reads cached lists from disk when present, falling back to a fresh download.
+    nonisolated private static func loadCachedOrDownload() async -> [String] {
+        let cached = await Task.detached(priority: .utility) {
+            lists.compactMap { try? String(contentsOf: folder.appendingPathComponent($0.lastPathComponent), encoding: .utf8) }
+        }.value
+        return cached.count == lists.count ? cached : await download()
     }
 
     /// Each list fresh from the network, or the last saved copy if that fails.

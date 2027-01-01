@@ -8,6 +8,30 @@ import SwiftUI
 ///   and the same cards grow and fan out. Cold tabs sit behind the waterline island.
 struct DeckLayer: View {
     @Environment(BrowserModel.self) private var browser
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if state != .hidden {
+                DeckContent(state: state)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .animation(.deck, value: state)
+    }
+
+    private var state: DeckLayout.State {
+        if browser.isDeckOpen { return .open }
+        return browser.isDeckPeeking ? .peek : .hidden
+    }
+}
+
+/// Mounted only while the Deck is peeking or open, so browsing with the Deck hidden
+/// never runs the 60s timeline, SwiftData thread queries, live-chip scans or hidden card diffs.
+private struct DeckContent: View {
+    let state: DeckLayout.State
+
+    @Environment(BrowserModel.self) private var browser
     @Environment(DeckSettings.self) private var settings
 
     @State private var hoveredID: DeckItem.ID?
@@ -71,11 +95,6 @@ struct DeckLayer: View {
         .animation(.deck, value: browser.thread.id)
     }
 
-    private var state: DeckLayout.State {
-        if browser.isDeckOpen { return .open }
-        return browser.isDeckPeeking ? .peek : .hidden
-    }
-
     private func cards(afloat: [DeckItem], sunk: [DeckItem], layout: DeckLayout) -> some View {
         let size = layout.cardSize
         return ZStack(alignment: .bottom) {
@@ -87,8 +106,6 @@ struct DeckLayer: View {
                 card(item, size: size, placement: layout.placement(rank: rank, heat: item.heat, count: afloat.count))
             }
         }
-        .opacity(state == .hidden ? 0 : 1)
-        .allowsHitTesting(state != .hidden)
     }
 
     private func card(_ item: DeckItem, size: CGSize, placement: DeckLayout.Placement) -> some View {

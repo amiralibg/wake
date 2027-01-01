@@ -8,33 +8,55 @@ enum WebScripts {
     static let world = WKContentWorld.defaultClient
     static let handlerName = "wake"
 
+    private static let pageBridge = PageScriptBridge(route: .page)
+    private static let developerBridge = PageScriptBridge(route: .developer)
+    private static let devToolsBridge = PageScriptBridge(route: .devTools)
+    private static var cachedBaseScript: WKUserScript?
+
     static func install(in controller: WKUserContentController) {
         controller.addUserScript(baseScript)
-        controller.add(PageScriptBridge(), contentWorld: world, name: handlerName)
+        controller.add(pageBridge, contentWorld: world, name: handlerName)
         // Developer-mode hooks run in the page world and report here. The handler is
         // always registered; the hooks themselves are only added in developer mode.
-        controller.add(PageScriptBridge(route: .developer), contentWorld: .page, name: DevScripts.handlerName)
+        controller.add(developerBridge, contentWorld: .page, name: DevScripts.handlerName)
         // Wake's DevTools column (element picker) reports here.
-        controller.add(PageScriptBridge(route: .devTools), contentWorld: .page, name: DevToolsScripts.handlerName)
+        controller.add(devToolsBridge, contentWorld: .page, name: DevToolsScripts.handlerName)
+    }
+
+    /// Drops the cached base script after site styles or extension store state change.
+    static func invalidateBaseScript() {
+        cachedBaseScript = nil
     }
 
     /// Link interception, the hovered link, the scroll probe, page state, scroll sync, live-chip
     /// reporters, password autofill and the extension stores' install button, in
-    /// Wake's world.
+    /// Wake's world. Cached across pages so new columns don't re-serialize JSON or
+    /// rebuild the combined source string every time.
     static var baseScript: WKUserScript {
-        let scripts: [SharedScript] = [.linkInterceptor, .linkHover, .scrollProbe, .pageState, .scrollSync, .live, .passwords]
-        var sources = scripts.map { $0.source(["channel": handlerName]) }
-        sources.append(SharedScript.siteStyles.source(["styles": SiteStyles.shared.payload]))
+        if let cachedBaseScript { return cachedBaseScript }
+        let channelParams: [String: Any] = ["channel": handlerName]
+        var entries: [(SharedScript, [String: Any])] = [
+            (.linkInterceptor, channelParams),
+            (.linkHover, channelParams),
+            (.scrollProbe, channelParams),
+            (.pageState, channelParams),
+            (.scrollSync, channelParams),
+            (.live, channelParams),
+            (.passwords, channelParams),
+            (.siteStyles, ["styles": SiteStyles.shared.payload]),
+        ]
         // "Add to Wake" on extension store pages; returns at once on every other site.
         if Extensions.isSupported {
-            sources.append(SharedScript.extensionStores.source(["channel": handlerName, "state": Extensions.storeState]))
+            entries.append((.extensionStores, ["channel": handlerName, "state": Extensions.storeState]))
         }
-        return WKUserScript(
-            source: sources.joined(separator: "\n"),
+        let script = WKUserScript(
+            source: SharedScript.bundle(entries),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true,
             in: world
         )
+        cachedBaseScript = script
+        return script
     }
 }
 

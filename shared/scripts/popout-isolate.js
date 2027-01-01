@@ -5,11 +5,16 @@
 const selector = params.selector;
 const post = (data) => wake.post(params.channel, data);
 let el = null, tries = 0, last = '';
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT', 'BR', 'HR']);
 const hideChrome = () => {
   for (const node of document.body.querySelectorAll('*')) {
+    if (SKIP_TAGS.has(node.tagName) || node.hasAttribute('data-wake-popout-hidden')) continue;
     if (node === el || node.contains(el) || el.contains(node)) continue;
     const position = getComputedStyle(node).position;
-    if (position === 'fixed' || position === 'sticky') node.style.setProperty('visibility', 'hidden', 'important');
+    if (position === 'fixed' || position === 'sticky') {
+      node.setAttribute('data-wake-popout-hidden', '');
+      node.style.setProperty('visibility', 'hidden', 'important');
+    }
   }
 };
 const report = () => {
@@ -25,6 +30,7 @@ const pin = () => {
   if (Math.abs(scrollY - top) > 0.5) window.scrollTo({ top, behavior: 'instant' });
   report();
 };
+let observer = null;
 const find = () => {
   el = document.querySelector(selector);
   if (!el) {
@@ -42,7 +48,18 @@ const find = () => {
   window.addEventListener('scroll', pin, { passive: true });
   pin();
   post({ type: 'found' });
+  // Single-page apps re-render: follow the element if it's replaced without polling.
+  if (!observer && document.body) {
+    let scheduled = false;
+    observer = new MutationObserver(() => {
+      if (scheduled || !el || el.isConnected) return;
+      scheduled = true;
+      setTimeout(() => {
+        scheduled = false;
+        if (el && !el.isConnected) { el = null; tries = 0; last = ''; find(); }
+      }, 200);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
 };
 find();
-// Single-page apps re-render: follow the element if it's replaced.
-setInterval(() => { if (el && !el.isConnected) { el = null; tries = 0; last = ''; find(); } }, 2000);

@@ -26,8 +26,14 @@ enum ExtensionCompat {
         guard let data = try? Data(contentsOf: manifestURL),
               var manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
         let fm = FileManager.default
-        try? background.write(to: folder.appendingPathComponent(backgroundFile), atomically: true, encoding: .utf8)
-        try? content.write(to: folder.appendingPathComponent(contentFile), atomically: true, encoding: .utf8)
+        let bgURL = folder.appendingPathComponent(backgroundFile)
+        if (try? String(contentsOf: bgURL, encoding: .utf8)) != background {
+            try? background.write(to: bgURL, atomically: true, encoding: .utf8)
+        }
+        let contentURL = folder.appendingPathComponent(contentFile)
+        if (try? String(contentsOf: contentURL, encoding: .utf8)) != content {
+            try? content.write(to: contentURL, atomically: true, encoding: .utf8)
+        }
 
         var pages: [String] = []
         if var backgroundEntry = manifest["background"] as? [String: Any] {

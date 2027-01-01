@@ -14,49 +14,23 @@ struct TrailView: View {
     var body: some View {
         GeometryReader { proxy in
             let usable = max(1, proxy.size.width - outerInset * 2)
+            let fractions = computeFractions(usable: usable, stageHeight: proxy.size.height)
             let geometry = TrailGeometry(
                 stageWidth: proxy.size.width,
                 gap: appearance.gap,
                 inset: outerInset,
                 columnsPerScreen: appearance.pageWidth.columnsPerScreen,
-                customFractions: trail.columns.map { page in
-                    fraction(of: page, usable: usable, stageHeight: proxy.size.height)
-                },
+                customFractions: fractions,
                 minimums: trail.columns.map { trail.siteMinimumWidth(of: $0) }
             )
-            let offset = trail.dragOffset
-                ?? trail.restingOffset.map(geometry.clamped)
-                ?? geometry.targetOffset(focusing: trail.focusedIndex, span: trail.focusSpan)
-            let isResizable = trail.columns.count > 1
-            ZStack(alignment: .topLeading) {
-                ForEach(Array(trail.columns.enumerated()), id: \.element.id) { index, page in
-                    TrailColumn(
-                        page: page,
-                        isFocused: index == trail.focusedIndex,
-                        onFocus: { trail.focus(index) },
-                        onClose: { trail.close(page) }
-                    )
-                    .frame(width: geometry.width(of: index), height: proxy.size.height)
-                    .overlay(alignment: .leading) {
-                        if isResizable, page.device == nil {
-                            edgeHandle(page, .leading, outside: index == 0 ? outerInset : appearance.gap / 2)
-                        }
-                    }
-                    .overlay(alignment: .trailing) {
-                        if isResizable, page.device == nil {
-                            edgeHandle(page, .trailing, outside: index == trail.columns.count - 1 ? outerInset : appearance.gap / 2)
-                        }
-                    }
-                    .offset(x: geometry.x(of: index) - offset)
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.92, anchor: .leading).combined(with: .opacity),
-                        removal: .scale(scale: 0.9).combined(with: .opacity)
-                    ))
-                }
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            TrailStage(
+                trail: trail,
+                geometry: geometry,
+                stageHeight: proxy.size.height,
+                outerInset: outerInset,
+                gap: appearance.gap
+            )
             .onChange(of: geometry, initial: true) { _, new in trail.geometry = new }
-            .onChange(of: onStage(geometry, offset: offset), initial: true) { _, ids in trail.setOnStage(ids) }
             // While an edge is dragged the columns track the pointer exactly.
             .animation(trail.isResizing ? nil : .trail, value: geometry)
         }
@@ -65,11 +39,95 @@ struct TrailView: View {
         .padding(.bottom, outerInset)
     }
 
+    /// Computes each column's width fraction in O(N) instead of scanning for companions per column.
+    private func computeFractions(usable: CGFloat, stageHeight: CGFloat) -> [CGFloat?] {
+        let columns = trail.columns
+        var raw: [CGFloat?] = columns.map { page in
+            if let device = page.device {
+                let room = max(DeviceFrame.minColumnWidth, usable - Metrics.minColumnWidth - appearance.gap)
+                return device.columnWidth(stageHeight: stageHeight, maxWidth: room) / usable
+            }
+            return trail.widthFraction(of: page)
+        }
+        // A page with DevTools or a preview right after it takes the rest of the stage.
+        for index in columns.indices where raw[index] == nil {
+            let page = columns[index]
+            var next = index + 1
+            var taken: CGFloat = 0
+            while next < columns.count, trail.isCompanion(columns[next], of: page) {
+                taken += (raw[next] ?? 0.5) * usable + appearance.gap
+                next += 1
+            }
+            if taken > 0 {
+                let rest = usable - taken
+                if rest >= Metrics.minColumnWidth { raw[index] = rest / usable }
+            }
+        }
+        return raw
+    }
+
+    /// Zen drops the chrome margins: pages sit half a gap from the window edge.
+    private var outerInset: CGFloat {
+        isZen ? appearance.gap / 2 : Metrics.stageInset
+    }
+}
+
+/// Renders the columns at the current scroll offset. Separated from `TrailView` so
+/// 60–120 Hz trackpad drag offsets don't rebuild `TrailGeometry` or re-run site width rules.
+private struct TrailStage: View {
+    let trail: TrailModel
+    let geometry: TrailGeometry
+    let stageHeight: CGFloat
+    let outerInset: CGFloat
+    let gap: CGFloat
+
+    var body: some View {
+        let columns = trail.columns
+        let offset = trail.dragOffset
+            ?? trail.restingOffset.map(geometry.clamped)
+            ?? geometry.targetOffset(focusing: trail.focusedIndex, span: trail.focusSpan)
+        let isResizable = columns.count > 1
+        let stageIDs = onStage(columns: columns, offset: offset)
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(columns.enumerated()), id: \.element.id) { index, page in
+                TrailColumn(
+                    page: page,
+                    isFocused: index == trail.focusedIndex,
+                    onFocus: { trail.focus(index) },
+                    onClose: { trail.close(page) }
+                )
+                .frame(width: geometry.width(of: index), height: stageHeight)
+                .overlay(alignment: .leading) {
+                    if isResizable, page.device == nil {
+                        edgeHandle(page, .leading, outside: index == 0 ? outerInset : gap / 2)
+                    }
+                }
+                .overlay(alignment: .trailing) {
+                    if isResizable, page.device == nil {
+                        edgeHandle(page, .trailing, outside: index == columns.count - 1 ? outerInset : gap / 2)
+                    }
+                }
+                .offset(x: geometry.x(of: index) - offset)
+                .transition(.asymmetric(
+                    insertion: .scale(scale: 0.92, anchor: .leading).combined(with: .opacity),
+                    removal: .scale(scale: 0.9).combined(with: .opacity)
+                ))
+            }
+        }
+        .frame(width: geometry.stageWidth, height: stageHeight, alignment: .topLeading)
+        .onChange(of: stageIDs, initial: true) { _, ids in trail.setOnStage(ids) }
+    }
+
     /// Columns on the stage, or within a quarter stage of it (the next one to slide
     /// in). Everything else is off to the side and can let WebKit throttle it.
-    private func onStage(_ geometry: TrailGeometry, offset: CGFloat) -> Set<BrowserPage.ID> {
+    private func onStage(columns: [BrowserPage], offset: CGFloat) -> Set<BrowserPage.ID> {
         let indices = geometry.indices(onStageAt: offset, margin: geometry.stageWidth / 4)
-        return Set(trail.columns.indices.filter(indices.contains).map { trail.columns[$0].id })
+        var ids = Set<BrowserPage.ID>()
+        ids.reserveCapacity(indices.count)
+        for index in indices where columns.indices.contains(index) {
+            ids.insert(columns[index].id)
+        }
+        return ids
     }
 
     private func edgeHandle(_ page: BrowserPage, _ edge: TrailModel.Edge, outside: CGFloat) -> some View {
@@ -82,30 +140,6 @@ struct TrailView: View {
         } onReset: {
             trail.resetWidth(of: page)
         }
-    }
-
-    /// Share of the stage a column takes, or `nil` for the default width.
-    private func fraction(of page: BrowserPage, usable: CGFloat, stageHeight: CGFloat) -> CGFloat? {
-        if let device = page.device {
-            // Leaves room for the page it previews, so the two always fit side by side.
-            let room = max(DeviceFrame.minColumnWidth, usable - Metrics.minColumnWidth - appearance.gap)
-            return device.columnWidth(stageHeight: stageHeight, maxWidth: room) / usable
-        }
-        if let custom = trail.widthFraction(of: page) { return custom }
-        // A page with DevTools or a preview beside it takes the rest of the stage,
-        // so the pair fills the window instead of leaving margins.
-        let companions = trail.companions(of: page)
-        guard !companions.isEmpty else { return nil }
-        let taken = companions.reduce(0) { total, column in
-            total + (fraction(of: column, usable: usable, stageHeight: stageHeight) ?? 0.5) * usable + appearance.gap
-        }
-        let rest = usable - taken
-        return rest >= Metrics.minColumnWidth ? rest / usable : nil
-    }
-
-    /// Zen drops the chrome margins: pages sit half a gap from the window edge.
-    private var outerInset: CGFloat {
-        isZen ? appearance.gap / 2 : Metrics.stageInset
     }
 }
 

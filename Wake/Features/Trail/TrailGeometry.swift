@@ -13,6 +13,10 @@ struct TrailGeometry: Equatable {
     var gap: CGFloat = 0
     var inset: CGFloat = 0
     private(set) var widths: [CGFloat] = []
+    /// Cumulative x-positions precomputed once so layout, hit-testing and scroll
+    /// snapping stay O(1)/O(N) instead of O(N²).
+    private var offsets: [CGFloat] = []
+    private(set) var contentWidth: CGFloat = 0
 
     init() {}
 
@@ -21,32 +25,41 @@ struct TrailGeometry: Equatable {
         self.gap = gap
         self.inset = inset
         let usable = max(0, stageWidth - inset * 2)
+        if customFractions.count == 1 {
+            widths = [usable]
+            offsets = [inset]
+            contentWidth = inset * 2 + usable
+            return
+        }
         let split = min(CGFloat(customFractions.count), columnsPerScreen)
         let standard = split > 0 ? (usable - (split - 1) * gap) / split : usable
         let minimum = min(Metrics.minColumnWidth, usable)
         let resizedMinimum = min(Metrics.minResizedColumnWidth, usable)
-        if customFractions.count == 1 {
-            widths = [usable]
-            return
+        var computedWidths: [CGFloat] = []
+        var computedOffsets: [CGFloat] = []
+        computedWidths.reserveCapacity(customFractions.count)
+        computedOffsets.reserveCapacity(customFractions.count)
+        var cursor = inset
+        for index in customFractions.indices {
+            computedOffsets.append(cursor)
+            var width = customFractions[index].map { min(usable, max(resizedMinimum, $0 * usable)) } ?? min(usable, max(minimum, standard))
+            if minimums.indices.contains(index), let floor = minimums[index] {
+                width = min(usable, max(width, floor))
+            }
+            computedWidths.append(width)
+            cursor += width + gap
         }
-        widths = customFractions.enumerated().map { index, fraction in
-            let width = fraction.map { min(usable, max(resizedMinimum, $0 * usable)) } ?? min(usable, max(minimum, standard))
-            guard minimums.indices.contains(index), let floor = minimums[index] else { return width }
-            return min(usable, max(width, floor))
-        }
+        widths = computedWidths
+        offsets = computedOffsets
+        contentWidth = computedWidths.isEmpty ? 0 : cursor - gap + inset
     }
 
     var count: Int { widths.count }
 
     var usableWidth: CGFloat { max(0, stageWidth - inset * 2) }
 
-    var contentWidth: CGFloat {
-        guard count > 0 else { return 0 }
-        return inset * 2 + widths.reduce(0, +) + CGFloat(count - 1) * gap
-    }
-
     func x(of index: Int) -> CGFloat {
-        inset + widths.prefix(index).reduce(0, +) + CGFloat(index) * gap
+        offsets.indices.contains(index) ? offsets[index] : inset
     }
 
     func width(of index: Int) -> CGFloat {
@@ -56,10 +69,15 @@ struct TrailGeometry: Equatable {
     /// Columns that are on the stage at `offset`, or within `margin` of it (so a
     /// column about to slide in is already drawing).
     func indices(onStageAt offset: CGFloat, margin: CGFloat) -> Set<Int> {
-        Set((0..<count).filter { index in
-            let start = x(of: index) - offset
-            return start + width(of: index) > -margin && start < stageWidth + margin
-        })
+        var visible = Set<Int>()
+        let leftBound = offset - margin
+        let rightBound = offset + stageWidth + margin
+        for index in 0..<count {
+            let start = offsets[index]
+            if start >= rightBound { break }
+            if start + widths[index] > leftBound { visible.insert(index) }
+        }
+        return visible
     }
 
     private var maxOffset: CGFloat { max(0, contentWidth - stageWidth) }

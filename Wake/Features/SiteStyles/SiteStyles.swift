@@ -76,6 +76,7 @@ final class SiteStyles {
     private func persist() {
         if let data = try? JSONEncoder().encode(styles) { UserDefaults.standard.set(data, forKey: Self.key) }
         changedSinceLaunch = true
+        WebScripts.invalidateBaseScript()
         for page in BrowserModel.everyPage { apply(to: page) }
     }
 

@@ -47,10 +47,14 @@ const icon = document.createElement('span');
 const label = document.createElement('span');
 button.append(icon, label);
 
+let lastPaintKey = '';
 function paint() {
   const id = currentItem();
-  const busy = id && state.installing === id;
-  const installed = id && isInstalled(id);
+  const busy = !!(id && state.installing === id);
+  const installed = !!(id && isInstalled(id));
+  const key = `${id || ''}|${busy ? 1 : 0}|${installed ? 1 : 0}`;
+  if (key === lastPaintKey) return;
+  lastPaintKey = key;
   button.style.cssText = 'all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;transition:filter .15s,opacity .15s;'
     + LOOK[store] + (installed ? INSTALLED_LOOK[store] : '') + (busy ? 'opacity:.75;cursor:progress;' : '');
   icon.textContent = busy ? '' : installed ? '✓' : '+';
@@ -58,7 +62,7 @@ function paint() {
     ? 'width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:wake-store-spin .8s linear infinite;'
     : 'font-size:1.15em;line-height:1;';
   label.textContent = busy ? 'Adding to Wake…' : installed ? 'Remove from Wake' : 'Add to Wake';
-  button.disabled = !!busy;
+  button.disabled = busy;
 }
 
 button.addEventListener('mouseenter', () => { button.style.filter = 'brightness(1.08)'; });

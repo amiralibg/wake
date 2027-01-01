@@ -144,10 +144,9 @@ private struct MomentsButton: View {
     @State private var isHovering = false
 
     var body: some View {
-        let now = Date.now
-        let moments = store.moments()
-        let waiting = moments.filter { MomentRules.isResurfacing($0, now: now) || $0.changedAt != nil }.count
-        let relevant = moments.filter { MomentRules.isRelevant($0, host: browser.momentsHost) }.count
+        let counts = store.badgeCounts(forHost: browser.momentsHost, now: .now)
+        let waiting = counts.waiting
+        let relevant = counts.relevant
         Button {
             relevant > 0 && waiting == 0 ? browser.showMoments(.relevant) : browser.showMoments()
         } label: {

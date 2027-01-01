@@ -54,6 +54,7 @@ final class PopOut: NSObject, Identifiable {
         configuration.websiteDataStore = .default()
         configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
         let controller = configuration.userContentController
+        ContentBlocker.shared.attach(to: controller)
         controller.addUserScript(WKUserScript(
             source: PopOutScripts.isolate(selector: pick.selector, handler: Self.handler),
             injectionTime: .atDocumentEnd,
@@ -168,7 +169,12 @@ final class PopOutController {
         // Weak all round: the pop-out owns this closure, so capturing it would keep
         // every closed pop-out (and its web view's WebContent process) alive.
         popOut.onClose = { [weak self, weak panel, id = popOut.id] in
-            panel?.popOut.webView.stopLoading()
+            if let webView = panel?.popOut.webView {
+                webView.stopLoading()
+                webView.navigationDelegate = nil
+                webView.configuration.userContentController.removeAllScriptMessageHandlers()
+                webView.removeFromSuperview()
+            }
             panel?.close()
             self?.panels[id] = nil
         }

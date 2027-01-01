@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import ImageIO
 import SwiftUI
 
 struct Favicon: View {
@@ -45,6 +46,7 @@ final class FaviconCache {
 
     private init() {
         images.countLimit = 500
+        images.totalCostLimit = 8 << 20
         folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Favicons", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
@@ -64,19 +66,31 @@ final class FaviconCache {
         if let task = loading[url] { return await task.value }
         let file = folder.appending(path: Self.fileName(for: url))
         let task = Task<NSImage?, Never> {
-            if let data = await Self.read(file), let image = NSImage(data: data) { return image }
+            // Decode and downsample off the main thread so huge 512px PNG/ICO favicons
+            // never block UI rendering or bloat memory.
+            if let cg = await Task.detached(priority: .userInitiated, operation: { Self.decodeFile(file) }).value {
+                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            }
             guard let (data, response) = try? await URLSession.shared.data(from: url),
-                  (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-                  let image = NSImage(data: data)
+                  (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true
             else { return nil }
+            let cg = await Task.detached(priority: .userInitiated) {
+                let decoded = Self.decodeData(data)
+                if decoded != nil { try? data.write(to: file, options: .atomic) }
+                return decoded
+            }.value
+            if let cg { return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)) }
+            // Fallback for formats ImageIO doesn't decode (rare).
+            guard let fallback = NSImage(data: data) else { return nil }
             Task.detached(priority: .utility) { try? data.write(to: file, options: .atomic) }
-            return image
+            return fallback
         }
         loading[url] = task
         let image = await task.value
         loading[url] = nil
         if let image {
-            images.setObject(image, forKey: url as NSURL)
+            let cost = image.representations.first.map { $0.pixelsWide * $0.pixelsHigh * 4 } ?? (64 * 64 * 4)
+            images.setObject(image, forKey: url as NSURL, cost: cost)
             missing[url] = nil
         } else {
             missing[url] = .now
@@ -84,8 +98,23 @@ final class FaviconCache {
         return image
     }
 
-    private nonisolated static func read(_ file: URL) async -> Data? {
-        await Task.detached(priority: .userInitiated) { try? Data(contentsOf: file) }.value
+    private nonisolated static let maxIconPixels = 64
+
+    private nonisolated static func decodeFile(_ file: URL) -> CGImage? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return decodeData(data)
+    }
+
+    private nonisolated static func decodeData(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxIconPixels,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            ?? CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     /// A stable, filesystem-safe name for an icon URL.

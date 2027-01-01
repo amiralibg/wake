@@ -123,6 +123,11 @@ final class BrowserPage: NSObject, Identifiable {
     private(set) var requestedURL: URL?
 
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    /// Restored off-stage column: holds its URL/state without starting a WebContent
+    /// process until the column comes on stage.
+    @ObservationIgnored private var deferredLoad: (url: URL, state: Any?)?
+    /// WebContent process terminated while hidden/offscreen; reload when visible again.
+    @ObservationIgnored private var needsReloadWhenVisible = false
 
     init(configuration: WKWebViewConfiguration = .wake()) {
         webView = BrowserWebView(frame: .zero, configuration: configuration)
@@ -142,7 +147,7 @@ final class BrowserPage: NSObject, Identifiable {
 
     /// A DevTools column for `target`. It never loads anything itself.
     init(devToolsFor target: BrowserPage) {
-        webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        webView = WKWebView(frame: .zero, configuration: Self.closedConfiguration)
         isDevTools = true
         inspectedPage = target
         super.init()
@@ -166,6 +171,8 @@ final class BrowserPage: NSObject, Identifiable {
     var address: URL? { failedURL ?? url ?? requestedURL }
 
     func load(_ url: URL) {
+        deferredLoad = nil
+        needsReloadWhenVisible = false
         clearFailure()
         requestedURL = url
         if url.isFileURL {
@@ -175,6 +182,29 @@ final class BrowserPage: NSObject, Identifiable {
         } else {
             webView.load(URLRequest(url: url))
         }
+    }
+
+    /// Defers navigation for a restored off-stage column so restoring a large thread
+    /// doesn't spawn dozens of WebContent processes at once. Loads when scrolled on stage.
+    func deferLoad(_ url: URL, title: String, state: Any? = nil) {
+        clearFailure()
+        requestedURL = url
+        if !title.isEmpty { self.title = title }
+        deferredLoad = (url, state)
+        webView.isHidden = true
+    }
+
+    /// Starts a deferred navigation if one is waiting.
+    @discardableResult
+    func loadDeferredIfNeeded() -> Bool {
+        guard let pending = deferredLoad else { return false }
+        deferredLoad = nil
+        if let state = pending.state {
+            resume(state, at: pending.url)
+        } else {
+            load(pending.url)
+        }
+        return true
     }
 
     /// Shows `url` as the page's address without loading it: a column waiting for
@@ -194,6 +224,8 @@ final class BrowserPage: NSObject, Identifiable {
     }
 
     func reload() {
+        needsReloadWhenVisible = false
+        if loadDeferredIfNeeded() { return }
         // After a failed load there's no document for WebKit to reload, or it's the
         // one from before.
         if failure != nil, let target = failedURL ?? requestedURL {
@@ -236,12 +268,15 @@ final class BrowserPage: NSObject, Identifiable {
     /// Back and forward history and scroll position, to hand to `resume(_:at:)`.
     /// nil where it can't be used again: local files need read access granted anew.
     var interactionState: Any? {
+        if let pending = deferredLoad { return pending.state }
         guard let url, url.scheme?.hasPrefix("http") == true else { return nil }
         return webView.interactionState
     }
 
     /// Loads the page as it was left, history and all.
     func resume(_ state: Any, at url: URL) {
+        deferredLoad = nil
+        needsReloadWhenVisible = false
         clearFailure()
         requestedURL = url
         webView.interactionState = state
@@ -260,7 +295,8 @@ final class BrowserPage: NSObject, Identifiable {
 
     /// The document's vertical scroll position, or nil if it can't be read.
     func scrollY() async -> Double? {
-        try? await webView.evaluateJavaScript("window.scrollY") as? Double
+        if deferredLoad != nil { return pendingScrollY }
+        return try? await webView.evaluateJavaScript("window.scrollY") as? Double
     }
 
     /// Reloads without the cache (⌥⌘R).
@@ -280,6 +316,10 @@ final class BrowserPage: NSObject, Identifiable {
         hideTask = nil
         if onStage {
             if webView.isHidden { webView.isHidden = false }
+            if !loadDeferredIfNeeded(), needsReloadWhenVisible {
+                needsReloadWhenVisible = false
+                webView.reload()
+            }
         } else if !webView.isHidden {
             // After the trail has finished sliding it out of view.
             hideTask = Task { [weak self] in
@@ -524,21 +564,25 @@ final class BrowserPage: NSObject, Identifiable {
         observations = [
             webView.observe(\.title, options: [.initial, .new]) { [weak self] view, _ in
                 MainActor.assumeIsolated {
-                    self?.title = view.title ?? ""
-                    self?.onStateChange?()
-                    if let self { Extensions.pageChanged(self, .title) }
+                    guard let self else { return }
+                    let next = view.title ?? ""
+                    // Keep a deferred column's saved title until its real document loads.
+                    if next.isEmpty, self.deferredLoad != nil { return }
+                    guard next != self.title else { return }
+                    self.title = next
+                    self.onStateChange?()
+                    Extensions.pageChanged(self, .title)
                 }
             },
             webView.observe(\.url, options: [.initial, .new]) { [weak self] view, _ in
                 MainActor.assumeIsolated {
-                    self?.url = view.url
-                    self?.noteInPageNavigation()
-                    self?.onStateChange?()
-                    if let self {
-                        Extensions.pageChanged(self, .url)
-                        PasswordAutofill.shared.pageNavigated(self)
-                        SiteStyles.shared.pageNavigated(self)
-                    }
+                    guard let self, view.url != self.url else { return }
+                    self.url = view.url
+                    self.noteInPageNavigation()
+                    self.onStateChange?()
+                    Extensions.pageChanged(self, .url)
+                    PasswordAutofill.shared.pageNavigated(self)
+                    SiteStyles.shared.pageNavigated(self)
                 }
             },
             webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
@@ -833,6 +877,12 @@ extension BrowserPage: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // Off-stage or background columns terminated by Jetsam shouldn't fight macOS
+        // memory reclamation by immediately reloading out of sight; reload on return.
+        if webView.isHidden || webView.window == nil {
+            needsReloadWhenVisible = true
+            return
+        }
         // Once is bad luck. A page that takes its process down every time would
         // otherwise reload and crash forever.
         crashes = crashes.filter { $0.timeIntervalSinceNow > -60 } + [.now]
