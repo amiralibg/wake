@@ -80,17 +80,25 @@ enum PageDialogs {
         return URLCredential(user: name.stringValue, password: password.stringValue, persistence: .forSession)
     }
 
+    enum Permission {
+        case allowed
+        /// A remembered "no", or there was no window to ask in.
+        case refused
+        /// You said no just now.
+        case refusedNow
+    }
+
     /// A permission for `site`, from what was remembered or by asking. With no site to
     /// name (a local page), it asks every time.
     static func permission(for kinds: [SitePermissions.Kind], title: String, detail: String = "", confirm: String = "Allow",
-                           on site: String, in window: NSWindow?) async -> Bool {
+                           on site: String, in window: NSWindow?) async -> Permission {
         let store = SitePermissions.shared
         let known = site.isEmpty ? [nil] : kinds.map { store.answer(for: $0, on: site) }
-        if known.contains(false) { return false }
-        if known.allSatisfy({ $0 == true }) { return true }
-        guard let window else { return false }
+        if known.contains(false) { return .refused }
+        if known.allSatisfy({ $0 == true }) { return .allowed }
+        guard let window else { return .refused }
         let answer = await ask(title, detail: detail, confirm: confirm, cancel: "Don't Allow", checkbox: site.isEmpty ? nil : "Remember for \(site)", in: window)
         if answer.isChecked { kinds.forEach { store.remember(answer.isConfirmed, for: $0, on: site) } }
-        return answer.isConfirmed
+        return answer.isConfirmed ? .allowed : .refusedNow
     }
 }

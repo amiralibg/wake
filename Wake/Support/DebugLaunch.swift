@@ -227,6 +227,8 @@ enum DebugLaunch {
         case "crash":
             // Takes the page's process down, as a crash would.
             _ = browser.webPage?.webView.perform(NSSelectorFromString("_killWebContentProcess"))
+        case "canceldl":
+            DownloadStore.shared.running.forEach(DownloadStore.shared.remove)
         case "trust":
             if case .certificate(let host)? = browser.webPage?.failure?.kind { browser.webPage?.trustCertificate(of: host) }
         case "printpdf":

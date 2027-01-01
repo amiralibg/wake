@@ -45,6 +45,7 @@ final class DownloadItem: NSObject, Identifiable {
     private(set) var movedElsewhere: String?
     /// You chose the name and place, and agreed to replace what was there.
     @ObservationIgnored private var replacesFile = false
+    @ObservationIgnored private var isChosenPlace = false
     @ObservationIgnored private(set) var resumeData: Data?
     @ObservationIgnored private var samples: [(at: ContinuousClock.Instant, bytes: Int64)] = []
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -127,8 +128,9 @@ final class DownloadItem: NSObject, Identifiable {
         guard isRunning, !isMoving else { return }
         state = .cancelled
         ticker?.cancel()
-        download?.cancel { [weak self] data in
-            guard let self else { return }
+        // Holds on to itself until WebKit answers: off the list, nobody else does, and
+        // the half file would stay.
+        download?.cancel { data in
             self.resumeData = self.isDiscarded ? nil : data
             if self.resumeData == nil { self.removePartial() }
             self.onEnd(self)
@@ -176,8 +178,10 @@ final class DownloadItem: NSObject, Identifiable {
 
     /// Taken off the list: a half file kept for resuming has no use any more.
     func discard() {
-        cancel()
         isDiscarded = true
+        // Still running: the file goes once WebKit has let go of it, or it could be
+        // made again just after.
+        if isRunning, !isMoving { return cancel() }
         resumeData = nil
         if !isMoving { removePartial() }
     }
@@ -199,8 +203,12 @@ extension DownloadItem: WKDownloadDelegate {
             // folder so that programs among them can't run.
             name = chosen.lastPathComponent
             file = chosen
-            replacesFile = true
+            // Only what was there when you agreed. Another download may take the same place
+            // meanwhile, and nobody agreed to replacing that one.
+            replacesFile = FileManager.default.fileExists(atPath: chosen.path)
+            isChosenPlace = true
         } else {
+            isChosenPlace = false
             replacesFile = false
             file = DownloadStore.shared.reserveURL(for: name)
         }
@@ -229,21 +237,32 @@ extension DownloadItem: WKDownloadDelegate {
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        guard let partial, let file else { return end(.finished) }
+        guard let written = partial, let file else { return end(.finished) }
         isMoving = true
         let replaces = replacesFile
-        Task {
+        // WebKit marks its files so that programs among them can't run; a rename on the
+        // same disk turns that into the ordinary "downloaded" mark, a copy to another
+        // disk keeps it. So the file is renamed here first.
+        var source = written
+        let renamed = DownloadStore.shared.reserveURL(for: UUID().uuidString + DownloadStore.partialSuffix)
+        if (try? FileManager.default.moveItem(at: written, to: renamed)) != nil {
+            source = renamed
+            partial = renamed
+        } else {
+            DownloadStore.shared.release(renamed)
+        }
+        Task { [source] in
             // Off the main thread: to another disk, moving is copying.
-            var problem = await Task.detached { Self.place(partial, at: file, replacing: replaces) }.value
+            var problem = await Task.detached { Self.place(source, at: file, replacing: replaces) }.value
             var target = file
             if problem != nil {
                 // Never lose a file that arrived: it stays in Downloads, under a free name.
                 target = DownloadStore.shared.reserveURL(for: file.lastPathComponent)
-                if Self.place(partial, at: target, replacing: false) == nil {
-                    if replaces { movedElsewhere = problem }
+                if Self.place(source, at: target, replacing: false) == nil {
+                    if isChosenPlace { movedElsewhere = problem }
                     problem = nil
                 } else {
-                    target = partial
+                    target = source
                 }
             }
             isMoving = false

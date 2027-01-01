@@ -77,6 +77,7 @@ final class DownloadStore {
     @ObservationIgnored private lazy var retryView = WKWebView(frame: .zero, configuration: .wake())
 
     private func ended(_ item: DownloadItem) {
+        release(item.file)
         if item.state != .cancelled { hasNews = true }
         // The same file again, after the first was moved or deleted: one row is enough.
         if item.state == .finished { items.removeAll { $0 !== item && $0.state == .finished && $0.file == item.file } }

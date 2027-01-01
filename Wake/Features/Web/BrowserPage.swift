@@ -211,7 +211,7 @@ final class BrowserPage: NSObject, Identifiable {
     /// "Continue Anyway": trusts this very certificate for the host until Wake quits.
     /// Another one (on another network, say) is a new question.
     func trustCertificate(of host: String) {
-        Self.trustedCertificates[host] = shownCertificates[host]
+        if let shown = shownCertificates[host] { Self.trustedCertificates[host, default: []].insert(shown) }
         reload()
     }
 
@@ -220,7 +220,8 @@ final class BrowserPage: NSObject, Identifiable {
         url?.scheme == "https" && (url?.host()).map { Self.trustedCertificates[$0] != nil } ?? false
     }
 
-    private static var trustedCertificates: [String: Data] = [:]
+    /// Several for one host: local servers on different ports each have their own.
+    private static var trustedCertificates: [String: Set<Data>] = [:]
 
     private static func fingerprint(of trust: SecTrust) -> Data? {
         (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first.map { Data(SHA256.hash(data: SecCertificateCopyData($0) as Data)) }
@@ -653,7 +654,8 @@ extension BrowserPage: WKNavigationDelegate {
     /// page could start any app on the Mac.
     private func openInAnotherApp(_ url: URL, scheme: String, from site: String, wasClicked: Bool) async {
         // The page's scripts go on while a sheet is up and could pile up dozens.
-        guard !isAskingToOpenApp, !areDialogsBlocked, refusals < 2 else { return }
+        // A link you clicked yourself is never ignored because of what the page did.
+        guard !isAskingToOpenApp, wasClicked || (!areDialogsBlocked && refusals < 2) else { return }
         isAskingToOpenApp = true
         defer { isAskingToOpenApp = false }
         guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else {
@@ -666,13 +668,12 @@ extension BrowserPage: WKNavigationDelegate {
         if !(wasClicked && everyday.contains(scheme)) {
             let name = FileManager.default.displayName(atPath: app.path).replacing(".app", with: "")
             let asker = site.isEmpty ? "This page" : site
-            guard await PageDialogs.permission(
+            let answer = await PageDialogs.permission(
                 for: [.app(scheme: scheme)], title: "Open \(name)?", detail: "\(asker) wants to open a link in \(name).",
                 confirm: "Open", on: site, in: webView.window
-            ) else {
-                refusals += 1
-                return
-            }
+            )
+            if answer == .refusedNow { refusals += 1 }
+            guard answer == .allowed else { return }
         }
         NSWorkspace.shared.open(url)
     }
@@ -714,7 +715,7 @@ extension BrowserPage: WKNavigationDelegate {
             guard let trust = space.serverTrust else { return (.performDefaultHandling, nil) }
             let shown = Self.fingerprint(of: trust)
             shownCertificates[space.host] = shown
-            guard let shown, Self.trustedCertificates[space.host] == shown else { return (.performDefaultHandling, nil) }
+            guard let shown, Self.trustedCertificates[space.host]?.contains(shown) == true else { return (.performDefaultHandling, nil) }
             return (.useCredential, URLCredential(trust: trust))
         default:
             return (.performDefaultHandling, nil)
